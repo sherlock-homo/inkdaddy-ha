@@ -1,3 +1,9 @@
+## 0.2.0-dev.31
+
+- Place the date and location directly in each photo’s quieter areas. Check for faces locally, adjust the lettering to the available space and use light or dark ink to keep it readable.
+- Combine the date and battery in one slim header on the standard overview. Give current conditions more room and keep the week on plain paper.
+- Preserve existing dashboard layouts, custom overlay positions and previous artwork when retrying an outstanding transfer.
+
 ## 0.2.0-dev.30
 
 - Show the capture date and place on a compact paper caption with blue, violet and gold accents. Omit the changing age from the built-in caption so cached photos stay accurate offline.

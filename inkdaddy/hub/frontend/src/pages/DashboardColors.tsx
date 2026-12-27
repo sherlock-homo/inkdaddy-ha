@@ -27,7 +27,7 @@ export function DashboardColors({ theme, disabled, onChange }: {
     </summary>
     <div className="dd-color-controls">
       {theme.primary === "blue" && theme.accent === "yellow" &&
-        <p className="dd-hint">Violet and blue on paper with gold details. The panel mixes red and blue dots for violet.</p>}
+        <p className="dd-hint">The overview pairs the date and battery at the top, with current conditions and an open weekly forecast below. Red and blue dots make violet on the display.</p>}
       <div className="dd-color-schemes" role="group" aria-label="Color schemes">
         {schemes.map(({ name, primary, accent }) => <button key={name} type="button" disabled={disabled}
           aria-pressed={theme.primary === primary && theme.accent === accent} onClick={() => onChange({ primary, accent })}>

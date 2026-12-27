@@ -186,13 +186,14 @@ def test_photo_details_caption_uses_only_available_fields(catalog, monkeypatch, 
         painted = overlay.render(base)
         left, top, right, bottom = painted.getbbox()
         assert 15 <= left < right <= 400 and 395 <= top < bottom <= 464
-        from inkdaddy_hub.services.palette import WAVESHARE_7COLOR_6, raw_photo_frame, unpack_indices
+        from inkdaddy_hub.services.palette import WAVESHARE_7COLOR_6, unpack_indices
+        from inkdaddy_hub.services.playback import _pack_photo
 
         palette = WAVESHARE_7COLOR_6
-        raw, _ = raw_photo_frame(base, overlay=overlay.layer())
+        raw, _ = _pack_photo(base, overlay)
         codes = unpack_indices(raw, 800 * 480)
-        assert set(codes) == {0, 1, 2, 3, 5}
-        assert painted.getpixel((left, top)) == painted.getpixel((right - 1, bottom - 1)) == (255, 255, 255)
+        assert set(codes) == {0, 1}
+        assert 0 < codes.count(1) < (right - left) * (bottom - top) // 2
         panel = dict(zip(palette.colors, palette.packed_values))
         assert all(codes[y * 800 + x] == panel[painted.getpixel((x, y))]
                    for y in range(top, bottom) for x in range(left, right))
@@ -208,7 +209,7 @@ def test_photo_details_wraps_a_long_place_and_restores_legacy_caption():
     base = Image.new("RGB", (800, 480), "black")
     config = {"widgets": [{"x": 0, "y": 1, "w": 2}]}
     caption = PhotoDetailsCaption("Nov 22, 2025", "1 year ago", "Botanical Garden Conservatory, Example City, Example State")
-    wrapped = PhotoOverlay(config, [caption]).render(base)
+    wrapped = PhotoOverlay(config, [caption], art_version=3).render(base)
     blue = (0, 0, 255)
     assert blue in wrapped.crop((66, 379, 395, 405)).getdata()
     assert blue in wrapped.crop((66, 405, 395, 428)).getdata()

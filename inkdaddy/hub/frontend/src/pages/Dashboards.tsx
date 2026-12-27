@@ -208,7 +208,8 @@ function PhotoOverlaySettings({ devices, dashboards }: { devices: DeviceRecord[]
       </button>
     </form>
     {layout === photoDetailsOverlay && <p className="dd-hint">
-      Shows the date taken and place name or rounded coordinates when available. For a live photo age, add a Years ago widget to a custom overlay.
+      The date and place move to a quiet part of each photo, away from detected faces.
+      Text switches between light and dark. Add a Years ago widget to a custom overlay for live photo age.
     </p>}
     {error && <p className="warning-text" role="alert">{error}</p>}
     {status && <p className="preview-message" role="status">{status}</p>}

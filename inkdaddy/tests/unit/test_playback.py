@@ -246,7 +246,7 @@ def test_photo_overlay_repairs_exact_offered_bytes_after_photo_and_layout_edits(
         tile, = json.loads(due.photo_render_json)["overlay"]
         assert tile["caption"] is True
         assert tile["text"] == {"taken": "Nov 18, 2026", "age": "", "location": "Fixture city"}
-        assert tile["art_version"] == 3
+        assert tile["art_version"] == 4
         refresh_playback_slots(db, device, now=NOW)
         upcoming = db.scalars(select(PlaybackSlot).where(PlaybackSlot.scheduled_second > due.scheduled_second)).all()
         assert len(upcoming) == playback.UPCOMING_SLOTS
@@ -1318,7 +1318,7 @@ def test_unreadable_alternating_photo_uses_configured_dashboard(catalog):
     assert {slot["source_id"] for slot in playback_status(db, device, NOW)["upcoming"]} == {"chosen"}
 
 
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version", [1, 2, 3])
 def test_historical_dashboard_snapshot_repairs_the_original_matter_offer(catalog, monkeypatch, version):
     db, device, _photo = catalog
     paint = playback.render_dashboard
@@ -1327,8 +1327,8 @@ def test_historical_dashboard_snapshot_repairs_the_original_matter_offer(catalog
         offered = prepare_matter_frame(db, device.device_uid, now=NOW)
     slot = db.get(PlaybackSlot, (device.id, playback.epoch_second(offered.scheduled_at)))
     snapshot = json.loads(slot.dashboard_render_json)
-    assert snapshot.pop("art_version") == 3
-    if version == 2:
+    assert snapshot.pop("art_version") == 4
+    if version >= 2:
         snapshot["art_version"] = version
     slot.dashboard_render_json = json.dumps(snapshot)
     db.commit()

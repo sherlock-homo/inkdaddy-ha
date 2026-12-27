@@ -137,7 +137,7 @@ def test_forecast_overlay_preserves_original_footer_only_on_saved_offers():
     assert len(replay.render(original).crop(footer).getcolors()) > 1
 
 
-def test_paper_dashboard_produces_exact_inks_on_a_clear_forecast():
+def test_v3_paper_dashboard_replays_exact_inks_on_a_clear_forecast():
     from inkdaddy_hub.services.dashboard import SAMPLE_DASHBOARD, load_dashboard_yaml
 
     cfg = load_dashboard_yaml(SAMPLE_DASHBOARD)
@@ -148,7 +148,7 @@ def test_paper_dashboard_produces_exact_inks_on_a_clear_forecast():
         WidgetText("Battery", "20%"),
         WidgetText("Date", "Tue, Dec 22"),
     ]
-    art = render_dashboard(cfg, values)
+    art = render_dashboard(cfg, values, art_version=3)
     assert art.size == (800, 480)
     assert {ink for _, ink in art.getcolors()} <= set(WAVESHARE_7COLOR_6.colors)
     assert {ink for _, ink in art.crop((0, 54, 196, 172)).getcolors()} == {RED, BLUE, WHITE}
@@ -160,3 +160,95 @@ def test_paper_dashboard_produces_exact_inks_on_a_clear_forecast():
     assert prior.getpixel((799, 479)) == YELLOW
     assert prior.getpixel((799, 0)) == BLACK
     assert prior.getpixel((0, 0)) == BLUE
+
+
+def _overview():
+    from inkdaddy_hub.services.dashboard import SAMPLE_DASHBOARD, load_dashboard_yaml
+
+    cfg = load_dashboard_yaml(SAMPLE_DASHBOARD)
+    start = date(2026, 12, 20)
+    days = tuple(
+        ForecastDay(str(start + timedelta(days=i)), 43 + i, 37 - i, "rainy") for i in range(7)
+    )
+    return cfg, [
+        WidgetText("Weather", "Cloudy", "44 °F"),
+        ForecastText("7-day forecast", "Madison, WI", unit="F", days=days),
+        WidgetText("Battery", "13%"),
+        WidgetText("Date", "Sun, Dec 20"),
+    ]
+
+
+def test_v4_overview_uses_one_masthead_and_an_open_week_in_native_inks():
+    cfg, values = _overview()
+    art = render_dashboard(cfg, values)
+    assert art.size == (800, 480)
+    assert {ink for _, ink in art.getcolors()} <= set(WAVESHARE_7COLOR_6.colors)
+    assert art.tobytes() == render_dashboard(cfg, values, art_version=4).tobytes()
+    assert art.tobytes() != render_dashboard(cfg, values, art_version=3).tobytes()
+    # Reordering the YAML keeps the same overview when geometry and sources agree.
+    reverse = {**cfg, "widgets": cfg["widgets"][::-1]}
+    assert art.tobytes() == render_dashboard(reverse, values[::-1]).tobytes()
+    # The date spans the width of the previous date cell. There is no banner or divider.
+    assert BLACK in {ink for _, ink in art.crop((202, 15, 340, 68)).getcolors()}
+    assert art.crop((0, 252, 800, 291)).getcolors() == [(800 * 39, WHITE)]
+    for i in range(7):
+        mid = round(32 + (i + 0.5) * 736 / 7)
+        for top, bottom in ((292, 324), (324, 390), (390, 423), (423, 465)):
+            row = art.crop((mid - 50, top, mid + 50, bottom))
+            assert len(row.getcolors()) >= 2
+            assert row.getpixel((0, 0)) == WHITE
+    # The caption for a second unit appears only when needed.
+    metric = replace(values[1], unit="C")
+    modified = render_dashboard(cfg, [values[0], metric, *values[2:]])
+    _, y0, _, y1 = ImageChops.difference(art, modified).getbbox()
+    assert 243 <= y0 < y1 < 291
+
+
+def test_v4_masthead_respects_charge_and_distinguishes_missing_samples():
+    cfg, values = _overview()
+    for level in (0, 1, 10, 20, 21, 75, 100):
+        values[2] = WidgetText("Battery", f"{level}%")
+        art = render_dashboard(cfg, values)
+        fill = RED if level <= 20 else BLUE
+        width = sum(art.getpixel((x, 43)) == fill for x in range(713, 745))
+        assert width == (max(1, round(32 * level / 100)) if level else 0)
+    values[2] = WidgetText("Battery", "Unavailable")
+    assert render_dashboard(cfg, values).getpixel((730, 43)) == BLACK
+
+
+def test_v4_keeps_custom_labels_and_positions_and_report_times():
+    cfg, values = _overview()
+    overview = render_dashboard(cfg, values)
+    for index in range(4):
+        renamed = values.copy()
+        renamed[index] = replace(values[index], label="My house")
+        assert render_dashboard(cfg, renamed).tobytes() != overview.tobytes()
+
+    values[0] = replace(values[0], detail="44 °F · Reported Dec 20 10:30")
+    assert render_dashboard(cfg, values).tobytes() != overview.tobytes()
+    # Moving a widget disables the combined layout. The date and battery swap cleanly.
+    cfg["widgets"][2]["x"] = 0
+    cfg["widgets"][3]["x"] = 3
+    custom = render_dashboard(cfg, values)
+    assert custom.crop((0, 0, 197, 237)).tobytes() == render_dashboard(
+        {"widgets": [cfg["widgets"][2]]}, [values[2]]
+    ).crop((0, 0, 197, 237)).tobytes()
+    assert all(custom.getpixel((200, y)) == WHITE for y in range(237))
+
+
+def test_v4_weather_symbols_are_distinct_in_both_sizes_and_packed_without_requantizing():
+    from inkdaddy_hub.services.dashboard_editorial import symbol
+
+    for size in (57, 145):
+        icons = [symbol(condition, size) for condition in _WEATHER_STATES]
+        assert len({icon.tobytes() for icon in icons}) == len(_WEATHER_STATES)
+        for icon in icons:
+            assert {ink for _, ink in icon.getcolors()} <= set(WAVESHARE_7COLOR_6.colors)
+            assert len(icon.getcolors()) >= 2
+    cfg, values = _overview()
+    art = render_dashboard(cfg, values)
+    raw, _ = raw_frame_from_image(art, dither=True)
+    ink = dict(zip(WAVESHARE_7COLOR_6.colors, WAVESHARE_7COLOR_6.packed_values))
+    channels = iter(art.tobytes())
+    colors = zip(channels, channels, channels)
+    assert raw == bytes((ink[a] << 4) | ink[b] for a, b in zip(colors, colors))

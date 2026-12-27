@@ -73,7 +73,7 @@ class PhotoDetailsCaption:
 class PhotoOverlay:
     config: dict[str, Any]
     widgets: list[WidgetText | PhotoDetailsCaption]
-    art_version: int = 3
+    art_version: int = 4
 
     @property
     def snapshot(self) -> list[dict[str, Any]]:
@@ -107,9 +107,20 @@ class PhotoOverlay:
         return cls({"widgets": snapshot}, widgets, snapshot[0].get("art_version", 2) if snapshot else 2)
 
     def render(self, image: Image.Image) -> Image.Image:
-        return Image.alpha_composite(image.convert("RGBA"), self.layer()).convert("RGB")
+        photo, art = self.layers(image)
+        return Image.alpha_composite(photo.convert("RGBA"), art).convert("RGB")
 
-    def layer(self) -> Image.Image:
+    def layers(self, image: Image.Image) -> tuple[Image.Image, Image.Image]:
+        """Keep the photographic tones separate from hard panel ink, including on replay."""
+        if self.art_version == 4 and len(self.widgets) == 1:
+            widget = self.widgets[0]
+            if isinstance(widget, PhotoDetailsCaption):
+                from .photo_typography import caption_layers
+
+                return caption_layers(image, widget.taken, widget.location)
+        return image, self._fixed_layer()
+
+    def _fixed_layer(self) -> Image.Image:
         overlay = Image.new("RGBA", (800, 480))
         draw = ImageDraw.Draw(overlay)
         if self.art_version >= 3:
@@ -144,7 +155,7 @@ class PhotoOverlay:
                 y = 462 - height if tile["y"] else 18
                 accent = tile.get("accent", self.config.get("theme", {}).get("accent", "yellow"))
                 art = render_forecast_tile((w, height), widget, accent, legacy=isinstance(widget, _Dev28ForecastText),
-                                           paper=self.art_version >= 3)
+                                           paper=self.art_version >= 3, edition=self.art_version)
                 overlay.paste(art, (x, y))
                 continue
             agenda = isinstance(widget, AgendaText)
@@ -468,12 +479,13 @@ def _entity_widget_text(
     return WidgetText(label or entity.name or entity.entity_id, value, detail)
 
 
-def render_dashboard(config: dict[str, Any], widgets: list[WidgetText], *, art_version: int = 3) -> Image.Image:
+def render_dashboard(config: dict[str, Any], widgets: list[WidgetText], *, art_version: int = 4) -> Image.Image:
     from .dashboard_art import render_modern_dashboard
 
-    if art_version not in (1, 2, 3):
+    if art_version not in (1, 2, 3, 4):
         raise ValueError("Unsupported dashboard art version.")
-    return render_modern_dashboard(config, widgets, legacy=art_version == 1, paper=art_version == 3)
+    return render_modern_dashboard(config, widgets, legacy=art_version == 1, paper=art_version >= 3,
+                                   edition=art_version)
 
 
 def render_legacy_dashboard(config: dict[str, Any], widgets: list[WidgetText]) -> Image.Image:

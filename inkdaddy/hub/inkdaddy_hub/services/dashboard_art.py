@@ -264,9 +264,18 @@ def _battery_tile(size: tuple[int, int], widget: WidgetText, *, vertical: bool =
 
 
 def render_forecast_tile(
-    size: tuple[int, int], forecast: WidgetText, accent: str = "yellow", *, legacy: bool = False,
+    size: tuple[int, int],
+    forecast: WidgetText,
+    accent: str = "yellow",
+    *,
+    legacy: bool = False,
     paper: bool = True,
+    edition: int = 4,
 ) -> Image.Image:
+    if paper and not legacy and edition >= 4:
+        from .dashboard_editorial import forecast_tile
+
+        return forecast_tile(size, forecast, _INKS.get(accent, YELLOW))
     w, h = size
     paper = paper and not legacy
     bg = WHITE if paper else _INKS.get(accent, YELLOW)
@@ -403,18 +412,28 @@ def _generic_tile(
 
 
 def render_modern_dashboard(
-    config: dict[str, Any], widgets: list[WidgetText], *, legacy: bool = False, paper: bool = True
+    config: dict[str, Any],
+    widgets: list[WidgetText],
+    *,
+    legacy: bool = False,
+    paper: bool = True,
+    edition: int = 4,
 ) -> Image.Image:
-    from . import dashboard_paper
+    from . import dashboard_editorial, dashboard_paper
 
+    artwork = dashboard_editorial if edition >= 4 else dashboard_paper
     paper = paper and not legacy
     theme = config.get("theme") or {}
-    primary = _INKS.get(theme.get("primary"), BLUE)
+    primary = _INKS.get(theme.get("primary", "blue"), BLUE)
     accent_name = theme.get("accent", "yellow")
     accent = _INKS.get(accent_name, YELLOW)
     # The blue/yellow preset gets the coordinated mat-and-frame artwork.
     # Respect other selected colour schemes on their existing top tiles.
     gallery = paper and (primary, accent) == (BLUE, YELLOW)
+    if gallery and edition >= 4:
+        overview = dashboard_editorial.overview(config["widgets"], widgets)
+        if overview is not None:
+            return overview
     image = Image.new("RGB", (800, 480), WHITE)
     if legacy:
         # Offers from dev.26–28 included a masthead in their checksummed artwork.
@@ -439,17 +458,19 @@ def render_modern_dashboard(
             size = (right - x, bottom - y)
         kind = tile.get("source", {}).get("type")
         if gallery and kind == "date":
-            art = dashboard_paper.date_tile(size, widget)
+            art = artwork.date_tile(size, widget)
         elif gallery and kind == "device_battery":
-            art = dashboard_paper.battery_tile(size, widget)
+            art = artwork.battery_tile(size, widget)
         elif kind == "date":
             art = _date_tile(size, widget, primary, accent)
         elif kind == "device_battery":
             art = _battery_tile(size, widget, vertical=not legacy and size[0] < 250)
         elif kind == "forecast":
-            art = render_forecast_tile(size, widget, accent_name, legacy=legacy, paper=paper)
+            art = render_forecast_tile(
+                size, widget, accent_name, legacy=legacy, paper=paper, edition=edition
+            )
         elif tile["type"] == "weather_summary" or kind == "weather":
-            art = dashboard_paper.weather_tile(size, widget) if gallery else _weather_tile(size, widget)
+            art = artwork.weather_tile(size, widget) if gallery else _weather_tile(size, widget)
         else:
             art = _generic_tile(size, widget, kind, accent)
         mask = None

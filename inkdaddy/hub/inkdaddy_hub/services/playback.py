@@ -554,7 +554,7 @@ def _prepare_slot(
             time_kind="manual" if manual_requested_at is not None else "scheduled",
         )
         title = dashboard.name if dashboard else str(config.get("name", "Home Overview"))
-        dashboard_snapshot = {"art_version": 3, "config": config, "widgets": [asdict(widget) for widget in widgets]}
+        dashboard_snapshot = {"art_version": 4, "config": config, "widgets": [asdict(widget) for widget in widgets]}
         version = ("color-dashboard-v1", source.type, source.id, title, dashboard_snapshot)
         if repair_frame is not None and slot is not None:
             if slot.render_key != _render_key(version):
@@ -656,7 +656,8 @@ def _pack_photo(image: Image.Image, overlay: PhotoOverlay | None) -> tuple[bytes
     if overlay.art_version < 3:
         # Previously offered frames merged the overlay before error diffusion.
         return raw_photo_frame(overlay.render(image))
-    return raw_photo_frame(image, overlay=overlay.layer())
+    photo, artwork = overlay.layers(image)
+    return raw_photo_frame(photo, overlay=artwork)
 
 
 def _repair_photo_frame(db: Session, slot: PlaybackSlot, frame: Frame) -> None:

@@ -4,7 +4,7 @@
   --dd-line: #e8e1f1;
   --dd-accent: #6646ad;
   --dd-accent-pale: #f0eaff;
-  --dd-paper: #f8f4e8;
+  --dd-paper: #fff;
 }
 
 .dd-workspace { display: grid; gap: 16px; align-items: start; grid-template-columns: minmax(150px, 188px) minmax(0, 1fr); }
@@ -43,7 +43,7 @@
 .dd-section-heading h3 { color: var(--dd-ink); margin: 0; font-size: 17px; line-height: 1.2; }
 .dd-section-heading p { margin: 3px 0 0; color: var(--dd-muted); font-size: 12px; line-height: 1.25; overflow-wrap: anywhere; }
 .dd-add-widget { flex: 0 0 auto; }
-.dd-canvas { display: grid; grid-template: repeat(2, minmax(67px, 1fr)) / repeat(4, minmax(0, 1fr)); aspect-ratio: 5 / 3; gap: 5px; padding: 8px; background: #ded4c1; border: 1px solid #d3c7b2; border-radius: 10px; }
+.dd-canvas { display: grid; grid-template: repeat(2, minmax(67px, 1fr)) / repeat(4, minmax(0, 1fr)); aspect-ratio: 5 / 3; gap: 5px; padding: 8px; background: var(--dd-paper); border: 1px solid var(--dd-line); border-radius: 10px; }
 .dd-tile-cell { position: relative; min-width: 0; min-height: 0; }
 .dd-tile-cell > .dd-tile { width: 100%; height: 100%; }
 .dd-resize { position: absolute; z-index: 1; min-width: 0; min-height: 0; border: 0; outline-offset: -2px; padding: 0; background: transparent; touch-action: none; user-select: none; }
@@ -57,21 +57,21 @@
 .dd-resize[data-edge="bottom"] { bottom: -9px; }
 .dd-resize[data-edge="top"]::after, .dd-resize[data-edge="bottom"]::after { width: 19px; height: 5px; }
 .dd-resize:focus-visible::after, .dd-resize:hover::after { background: #352255; }
-.dd-tile { display: flex; justify-content: flex-start; align-items: flex-start; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; padding: 7px 6px; text-align: start; border: 1px solid #c6bca9; border-radius: 7px; cursor: pointer; color: #2a2432; background: var(--dd-paper); overflow-wrap: anywhere; }
-.dd-tile[data-filled="false"] { display: grid; place-content: center; border-style: dashed; border-color: #afa28d; background: #efe9da; }
+.dd-tile { display: flex; justify-content: flex-start; align-items: flex-start; flex-direction: column; gap: 5px; min-width: 0; min-height: 0; padding: 7px 6px; text-align: start; border: 1px solid var(--dd-line); border-radius: 7px; cursor: pointer; color: var(--dd-ink); background: var(--dd-paper); overflow-wrap: anywhere; }
+.dd-tile[data-filled="false"] { display: grid; place-content: center; border-style: dashed; border-color: #b8b4c7; background: #fafaff; }
 .dd-canvas[data-photo="true"] { background-position: center; background-size: cover; }
 .dd-canvas[data-photo="true"] .dd-tile[data-filled="false"] { border-color: #fff; background: #fff4; }
 .dd-canvas[data-photo="true"] .dd-empty-tile { color: #221935; background: #ffffffde; border-radius: 50%; }
 .dd-tile[data-filled="true"]:hover, .dd-tile[aria-pressed="true"] { border-color: var(--dd-accent); }
 .dd-tile[aria-pressed="true"] { outline: 2px solid var(--dd-accent); outline-offset: -2px; }
 .dd-tile strong { width: 100%; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; font-size: 12px; line-height: 1.18; }
-.dd-tile small { color: #5d5364; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.2; }
+.dd-tile small { color: var(--dd-muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 11px; line-height: 1.2; }
 .dd-widget-symbol { display: grid; place-items: center; flex: 0 0 auto; width: 28px; height: 28px; border-radius: 7px; color: #4f358b; background: #eee8fa; font-size: 17px; font-weight: 750; }
 .dd-widget-symbol[data-kind="location"] { color: #715510; background: #f1e5b5; }
 .dd-widget-symbol[data-kind="weather"] { color: #3f5975; background: #dce9f3; }
 .dd-widget-symbol[data-kind="device_battery"] { color: #305838; background: #e0ecd9; }
 .dd-widget-symbol[data-kind="text"] { color: #74456e; background: #f1e1ed; font-size: 12px; }
-.dd-empty-tile { color: #685f55; font-size: 24px; }
+.dd-empty-tile { color: var(--dd-muted); font-size: 24px; }
 
 .dd-widget-gallery, .dd-widget-fields { display: grid; gap: 6px; }
 .dd-widget-gallery button, .dd-entity-results button { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 45px; padding: 6px 8px; text-align: left; background: #fbfaff; border: 1px solid var(--dd-line); border-radius: 8px; color: var(--dd-ink); cursor: pointer; }
@@ -135,7 +135,7 @@
 .dd-colors summary { padding: 13px 2px; color: var(--dd-ink); cursor: pointer; font-size: 14px; }
 .dd-colors summary strong { margin-inline: 4px 12px; }
 .dd-color-swatch { display: inline-block; vertical-align: middle; width: 16px; height: 16px; border-radius: 50%; box-shadow: inset 0 0 0 1px #21152e35; }
-.dd-color-swatch + .dd-color-swatch { margin-left: -3px; }
+.dd-color-swatch + .dd-color-swatch { margin-left: 4px; }
 .dd-color-summary { margin-left: 6px; color: var(--dd-muted); font-size: 12px; }
 .dd-color-controls, .dd-forecast-settings { display: grid; gap: 9px; min-width: 0; }
 .dd-color-controls { padding: 0 2px 13px; }
@@ -145,9 +145,9 @@
 .dd-color-schemes button { min-height: 38px; padding: 5px 11px; border: 1px solid var(--dd-line); border-radius: 20px; background: #fff; color: var(--dd-ink); cursor: pointer; font-size: 12px; }
 .dd-color-schemes button[aria-pressed=true] { border-color: var(--dd-accent); background: var(--dd-accent-pale); }
 .dd-canvas[data-photo=false] .dd-tile[data-kind=forecast] { background: transparent; }
-.dd-canvas[data-photo=false] .dd-tile[data-kind=forecast] strong { border-bottom: 2px solid var(--tile-accent); padding-bottom: 5px; }
-.dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=forecast] { background: transparent; color: #65489a; }
-.dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=date] { background: color-mix(in srgb, var(--tile-primary) 15%, white); }
+.dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=forecast] { background: transparent; color: var(--dd-accent); }
+.dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=date] { background: color-mix(in srgb, var(--tile-primary) 7%, white); }
+.dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=weather] { background: color-mix(in srgb, var(--tile-accent) 12%, white); }
 .dd-city-choice { font-size: 13px; color: var(--dd-ink); overflow-wrap: anywhere; }
 .dd-city-field { display: grid; gap: 4px; }
 .dd-city-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px; }

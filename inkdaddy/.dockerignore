@@ -21,6 +21,8 @@
 !hub/inkdaddy_hub/**/*.py
 !hub/inkdaddy_hub/fonts/BricolageGrotesque.ttf
 !hub/inkdaddy_hub/fonts/OFL.txt
+!hub/inkdaddy_hub/services/facefinder
+!hub/inkdaddy_hub/services/facefinder.LICENSE
 !matter_controller/
 !matter_controller/package.json
 !matter_controller/package-lock.json
