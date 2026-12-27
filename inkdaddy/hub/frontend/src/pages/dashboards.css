@@ -144,9 +144,10 @@
 .dd-color-schemes { display: flex; flex-wrap: wrap; gap: 5px; }
 .dd-color-schemes button { min-height: 38px; padding: 5px 11px; border: 1px solid var(--dd-line); border-radius: 20px; background: #fff; color: var(--dd-ink); cursor: pointer; font-size: 12px; }
 .dd-color-schemes button[aria-pressed=true] { border-color: var(--dd-accent); background: var(--dd-accent-pale); }
-.dd-canvas[data-photo=false] .dd-tile[data-kind=date] { background: color-mix(in srgb, var(--tile-primary) 15%, white); }
-.dd-canvas[data-photo=false] .dd-tile[data-kind=forecast] { background: color-mix(in srgb, var(--tile-accent) 29%, white); }
-.dd-widget-symbol[data-kind=forecast] { background: #fbeaa4; color: #64501d; }
+.dd-canvas[data-photo=false] .dd-tile[data-kind=forecast] { background: transparent; }
+.dd-canvas[data-photo=false] .dd-tile[data-kind=forecast] strong { border-bottom: 2px solid var(--tile-accent); padding-bottom: 5px; }
+.dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=forecast] { background: transparent; color: #65489a; }
+.dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=date] { background: color-mix(in srgb, var(--tile-primary) 15%, white); }
 .dd-city-choice { font-size: 13px; color: var(--dd-ink); overflow-wrap: anywhere; }
 .dd-city-field { display: grid; gap: 4px; }
 .dd-city-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px; }

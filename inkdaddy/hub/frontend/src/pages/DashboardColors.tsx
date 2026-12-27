@@ -6,7 +6,7 @@ const colors: Record<PanelColor, string> = {
 };
 const colorNames = Object.keys(colors) as PanelColor[];
 const schemes = [
-  { name: "Cobalt & sun", primary: "blue", accent: "yellow" },
+  { name: "Violet & blue", primary: "blue", accent: "yellow" },
   { name: "Poppy & leaf", primary: "red", accent: "green" },
   { name: "Ink & paper", primary: "black", accent: "white" }
 ] as const;
@@ -26,6 +26,8 @@ export function DashboardColors({ theme, disabled, onChange }: {
       <span className="dd-color-summary">{colorName(theme.primary)} / {colorName(theme.accent)}</span>
     </summary>
     <div className="dd-color-controls">
+      {theme.primary === "blue" && theme.accent === "yellow" &&
+        <p className="dd-hint">Violet and blue on paper with gold details. The panel mixes red and blue dots for violet.</p>}
       <div className="dd-color-schemes" role="group" aria-label="Color schemes">
         {schemes.map(({ name, primary, accent }) => <button key={name} type="button" disabled={disabled}
           aria-pressed={theme.primary === primary && theme.accent === accent} onClick={() => onChange({ primary, accent })}>

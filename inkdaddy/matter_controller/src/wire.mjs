@@ -7,6 +7,8 @@ import { AttributeModel } from "@matter/main/model";
 
 export const FRAME_BYTES = 192_000;
 export const FRAME_PACKING_REVISION = 3;
+export const FRAME_CACHE_REVISION = 4;
+export const MAX_ROSTER_KEYS = 32;
 export const PALETTE_PACKED_BYTES = 128_000;
 export const FramePacking = Object.freeze({ Raw: 0, PackBits: 1, Palette: 2 });
 export const MAX_BLOCK_BYTES = 1024;
@@ -19,7 +21,7 @@ export const nodeUidPattern = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const frameSchema = ClusterType({
   id: 0xfff1fc00,
   name: "InkDaddyFrameTransfer",
-  revision: FRAME_PACKING_REVISION,
+  revision: FRAME_CACHE_REVISION,
   attributes: { nodeUid: Attribute(0, TlvString.bound({ maxLength: 64 })) },
   events: {
     playbackRequested: Event(0, Priority.Info, TlvObject({ action: TlvField(0, TlvUInt8) })),
@@ -37,6 +39,10 @@ const frameSchema = ClusterType({
       length: TlvField(2, TlvUInt32),
       packing: TlvOptionalField(3, TlvUInt8.bound({ min: FramePacking.PackBits, max: FramePacking.Palette })),
       encodedLength: TlvOptionalField(4, TlvUInt32.bound({ min: 1, max: FRAME_BYTES - 1 })),
+      photoKey: TlvOptionalField(5, TlvByteString.bound({ minLength: 8, maxLength: 8 })),
+      roster: TlvOptionalField(6, TlvByteString.bound({ maxLength: 8 * MAX_ROSTER_KEYS })),
+      intervalSeconds: TlvOptionalField(7, TlvUInt32.bound({ min: 300, max: 216000 })),
+      nextInSeconds: TlvOptionalField(8, TlvUInt32.bound({ max: 216000 })),
     }), 0, TlvVoid),
     getReceipt: Command(1, TlvObject({
       transferId: TlvField(0, TlvString.bound({ minLength: 24, maxLength: 24 })),
@@ -48,7 +54,7 @@ const frameSchema = ClusterType({
 }).schema.clone();
 
 // Matter.js server behaviors only construct emitters for events marked operationally supported.
-frameSchema.children.push(new AttributeModel({ id: 0xfffd, name: "ClusterRevision", type: "uint16", default: FRAME_PACKING_REVISION }));
+frameSchema.children.push(new AttributeModel({ id: 0xfffd, name: "ClusterRevision", type: "uint16", default: FRAME_CACHE_REVISION }));
 frameSchema.events(0).conformance = "M";
 frameSchema.events(1).conformance = "M";
 frameSchema.events(1).access = "S V";

@@ -10,7 +10,7 @@ import { ClusterBehavior, Endpoint, Environment, Logger, LogLevel, Millis, Serve
 import { PowerSourceServer } from "@matter/main/behaviors/power-source";
 import { OnOffPlugInUnitDevice } from "@matter/main/devices/on-off-plug-in-unit";
 import { NodeSession } from "@matter/main/protocol";
-import { VendorId } from "@matter/main/types";
+import { ClusterType, VendorId } from "@matter/main/types";
 import { localNetwork, pullFrame } from "../fixtures/loopback.mjs";
 import { startMatterController } from "../src/controller.mjs";
 import { createControllerServer } from "../src/http.mjs";
@@ -21,6 +21,7 @@ const token = "inkdaddy-test-only-token";
 const transferId = "0123456789abcdef01234567";
 const retryId = "76543210fedcba9876543210";
 const raceId = "888877776666555544443333";
+const cachedId = "222233334444555566667777";
 const deviceUid = "xiao-mg24-test-fixture";
 
 // This uses two isolated controller fabrics and a software display. The display
@@ -55,12 +56,15 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   let acceptanceCount = 0;
   let receiptReadCount = 0;
   let download;
+  let cachedOffer;
   let senderSession;
   const raw = Buffer.from(Array.from({ length: FRAME_BYTES }, (_, i) => i % 251));
   const digest = sha256(raw);
   const releaseReply = Promise.withResolvers();
   const downloadedRaceFrame = Promise.withResolvers();
-  class FixtureFrameServer extends ClusterBehavior.for(FrameCluster) {
+  const fixtureSchema = FrameCluster.schema.clone();
+  fixtureSchema.attributes(0xfffd).conformance = "M";
+  class FixtureFrameServer extends ClusterBehavior.for(ClusterType(fixtureSchema)) {
     static lockOnInvoke = false;
 
     async queueFrame(offer) {
@@ -71,6 +75,12 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
       senderSession = session;
       assert.equal(offer.length, FRAME_BYTES);
       assert.equal(Buffer.from(offer.sha256).toString("hex"), digest);
+      if (offer.transferId === cachedId) {
+        // The frame already contains this exact SHA. It starts the local
+        // refresh and never opens a BDX exchange.
+        cachedOffer = offer;
+        return;
+      }
       download = pullFrame(display, session, offer.transferId);
       // Awaited by the test below, including rejected exchanges.
       download.catch(() => {});
@@ -221,6 +231,40 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   assert.equal(posted.status, 202);
   assert.deepEqual(await posted.json(), raceReceipt);
 
+  const cachedPath = `/v1/nodes/${paired.node_id}/frames/${cachedId}`;
+  const key = "0011223344556677";
+  const cache = { photo_key: key, roster: [key, "9988776655443322"], interval_seconds: 1800, next_in_seconds: 1750 };
+  const queueCached = (overrides) => call(cachedPath, {
+    method: "POST", body: raw, headers: { ...headers, "X-Frame-Cache": JSON.stringify({ ...cache, ...overrides }) },
+  });
+  for (const invalid of [{ roster: [] }, { roster: [key, key] }, { roster: [key, "0000000000000000"] },
+    { roster: [key, "bad-key"] }, { interval_seconds: 299 }, { next_in_seconds: 1801 }]) {
+    assert.equal((await queueCached(invalid)).status, 422);
+  }
+  assert.equal(acceptanceCount, 4);
+  const previousDownload = download;
+  assert.deepEqual(await (await queueCached()).json(), { transfer_id: cachedId, state: "queued" });
+  assert.equal(Buffer.from(cachedOffer.photoKey).toString("hex"), key);
+  assert.equal(Buffer.from(cachedOffer.roster).toString("hex"), cache.roster.join(""));
+  assert.equal(cachedOffer.intervalSeconds, 1800);
+  assert.equal(cachedOffer.nextInSeconds, 1750);
+  assert.equal(download, previousDownload);
+  const cachedReceipt = { transfer_id: cachedId, state: "displayed", battery_percent: 50 };
+  await panel.act(async (agent) => {
+    const frame = agent.get(FixtureFrameServer);
+    await frame.events.displayReceipt.emit({
+      transferId: cachedId, state: 2, battery: 100, fabricIndex: senderSession.fabric.fabricIndex,
+    }, frame.context);
+  });
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if ((await (await call(`${cachedPath}?cached=1`)).json()).state === "displayed") break;
+    await delay(75);
+  }
+  assert.deepEqual(await (await queueCached()).json(), cachedReceipt);
+  assert.equal(receiptReadCount, priorReads);
+  assert.equal(acceptanceCount, 5);
+  await assert.rejects(pullFrame(display, senderSession, cachedId), /FileDesignatorUnknown|StatusReport/);
+
   const retired = new Promise((resolve) => server.close(resolve));
   server.closeAllConnections();
   await retired;
@@ -229,8 +273,9 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   assert.deepEqual(await controller.nodes(), { nodes: [paired] });
   assert.deepEqual(await controller.actions(paired.node_id, 0n), { actions });
   assert.deepEqual(await controller.getCachedReceipt(paired.node_id, raceId), raceReceipt);
+  assert.deepEqual(await controller.getCachedReceipt(paired.node_id, cachedId), cachedReceipt);
   assert.deepEqual(await controller.queueFrame(paired.node_id, transferId, raw, digest), { transfer_id: transferId, state: "displayed", battery_percent: 81.5 });
-  assert.equal(acceptanceCount, 4);
+  assert.equal(acceptanceCount, 5);
 });
 
 function sha256(bytes) {

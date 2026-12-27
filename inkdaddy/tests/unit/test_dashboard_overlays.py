@@ -11,7 +11,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.testclient import TestClient
 from PIL import Image
 from sqlalchemy import create_engine, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import sessionmaker
 
 from inkdaddy_hub.api import dashboards, home_assistant
 from inkdaddy_hub.database import Base, get_db
@@ -163,8 +163,8 @@ def test_photo_overlay_assignment_preview_and_removal(catalog, monkeypatch, tmp_
 
 
 @pytest.mark.parametrize(("has_date", "location", "expected"), [
-    (True, "Example city", ("Nov 22, 2025", "1 year ago", "Example city")),
-    (True, "", ("Nov 22, 2025", "1 year ago", "")),
+    (True, "Example city", ("Nov 22, 2025", "", "Example city")),
+    (True, "", ("Nov 22, 2025", "", "")),
     (False, "Example city", ("", "", "Example city")),
     (False, "", None),
 ])
@@ -186,15 +186,18 @@ def test_photo_details_caption_uses_only_available_fields(catalog, monkeypatch, 
         painted = overlay.render(base)
         left, top, right, bottom = painted.getbbox()
         assert 15 <= left < right <= 400 and 395 <= top < bottom <= 464
-        from inkdaddy_hub.services.palette import WAVESHARE_7COLOR_6, raw_photo_frame
+        from inkdaddy_hub.services.palette import WAVESHARE_7COLOR_6, raw_photo_frame, unpack_indices
 
         palette = WAVESHARE_7COLOR_6
-        raw, _ = raw_photo_frame(painted)
-        codes = {n for byte in raw for n in (byte >> 4, byte & 15)}
-        colors = set(painted.getdata())
-        for field, index in ((widget.taken, 5), (widget.age, 4), (widget.location, 2)):
-            assert (palette.colors[index] in colors) == bool(field)
-            assert (palette.packed_values[index] in codes) == bool(field)
+        raw, _ = raw_photo_frame(base, overlay=overlay.layer())
+        codes = unpack_indices(raw, 800 * 480)
+        assert set(codes) == {0, 1, 2, 3, 5}
+        assert painted.getpixel((left, top)) == painted.getpixel((right - 1, bottom - 1)) == (255, 255, 255)
+        panel = dict(zip(palette.colors, palette.packed_values))
+        assert all(codes[y * 800 + x] == panel[painted.getpixel((x, y))]
+                   for y in range(top, bottom) for x in range(left, right))
+        later = resolve_photo_overlay(db, "@photo-details", NOW + timedelta(days=1), None, photo=photo)
+        assert later.snapshot == overlay.snapshot
         restored = dashboard_content.PhotoOverlay.from_snapshot(overlay.snapshot)
         assert restored.render(base).tobytes() == painted.tobytes()
 
@@ -206,10 +209,14 @@ def test_photo_details_wraps_a_long_place_and_restores_legacy_caption():
     config = {"widgets": [{"x": 0, "y": 1, "w": 2}]}
     caption = PhotoDetailsCaption("Nov 22, 2025", "1 year ago", "Botanical Garden Conservatory, Example City, Example State")
     wrapped = PhotoOverlay(config, [caption]).render(base)
-    green = (0, 180, 0)
-    assert green in wrapped.crop((17, 407, 395, 428)).getdata()
-    assert green in wrapped.crop((17, 436, 395, 460)).getdata()
+    blue = (0, 0, 255)
+    assert blue in wrapped.crop((66, 379, 395, 405)).getdata()
+    assert blue in wrapped.crop((66, 405, 395, 428)).getdata()
     assert wrapped.crop((396, 0, 800, 480)).getbbox() is None
+
+    prior = PhotoOverlay(config, [caption], art_version=2)
+    assert (0, 180, 0) in prior.render(base).crop((17, 436, 395, 460)).getdata()
+    assert PhotoOverlay.from_snapshot(prior.snapshot).render(base).tobytes() == prior.render(base).tobytes()
 
     old = [{"x": 0, "y": 1, "w": 2, "agenda": False, "caption": True,
             "text": {"label": "", "value": "Nov 22, 2025 · 1 year ago", "detail": "Example City"}}]

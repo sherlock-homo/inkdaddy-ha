@@ -110,10 +110,16 @@ class MatterController:
             headers={"Content-Type": "application/json"},
         )
 
-    def send(self, target: str, transfer_id: str, payload: bytes, digest: str) -> dict[str, Any]:
+    def send(
+        self, target: str, transfer_id: str, payload: bytes, digest: str,
+        cache: dict[str, object] | None = None,
+    ) -> dict[str, Any]:
+        headers = {"Content-Type": "application/octet-stream", "X-Frame-SHA256": digest}
+        if cache is not None:
+            headers["X-Frame-Cache"] = json.dumps(cache, separators=(",", ":"))
         return self.request(
             "POST", self._frame_path(target, transfer_id), timeout=30, body=payload,
-            headers={"Content-Type": "application/octet-stream", "X-Frame-SHA256": digest},
+            headers=headers,
         )
 
     def receipt(self, target: str, transfer_id: str) -> dict[str, Any]:

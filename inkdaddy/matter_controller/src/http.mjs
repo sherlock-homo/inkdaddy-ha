@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { createServer } from "node:http";
 import { NodeId } from "@matter/main/types";
 import { ControllerError } from "./controller.mjs";
-import { FRAME_BYTES } from "./wire.mjs";
+import { FRAME_BYTES, MAX_ROSTER_KEYS } from "./wire.mjs";
 
 const FRAME_ROUTE = /^\/v1\/nodes\/([1-9][0-9]{0,19})\/frames\/([a-f0-9]{24})$/;
 const ACTIONS_ROUTE = /^\/v1\/nodes\/([1-9][0-9]{0,19})\/actions$/;
@@ -93,7 +93,28 @@ async function route(controller, request, url) {
   if (raw.length !== FRAME_BYTES || createHash("sha256").update(raw).digest("hex") !== digest) {
     throw new ControllerError(422, "Frame length or SHA-256 does not match.");
   }
-  return { status: 202, body: await controller.queueFrame(nodeId, transferId, raw, digest) };
+  const cache = parseCache(request.headers["x-frame-cache"]);
+  return { status: 202, body: await controller.queueFrame(nodeId, transferId, raw, digest, cache) };
+}
+
+function parseCache(header) {
+  if (header === undefined) return undefined;
+  const invalid = new ControllerError(422, "Invalid photo cache schedule.");
+  let cache;
+  try {
+    cache = JSON.parse(header);
+  } catch {
+    throw invalid;
+  }
+  const { photo_key: key, roster, interval_seconds: intervalSeconds, next_in_seconds: nextInSeconds } = cache ?? {};
+  if (!Number.isInteger(intervalSeconds) || intervalSeconds < 300 || intervalSeconds > 216000 ||
+      !Number.isInteger(nextInSeconds) || nextInSeconds < 0 || nextInSeconds > intervalSeconds ||
+      !Array.isArray(roster) || roster.length > MAX_ROSTER_KEYS || new Set(roster).size !== roster.length ||
+      roster.some(k => typeof k !== "string" || !/^[0-9a-f]{16}$/.test(k) || k === "0000000000000000") ||
+      (key != null && !roster.includes(key))) throw invalid;
+  const fields = { intervalSeconds, nextInSeconds, roster: Buffer.from(roster.join(""), "hex") };
+  if (key != null) fields.photoKey = Buffer.from(key, "hex");
+  return fields;
 }
 
 function validateNodeId(nodeId) {

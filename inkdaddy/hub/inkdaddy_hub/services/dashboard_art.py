@@ -46,7 +46,7 @@ def _text(
     y: int,
     width: int,
     size: int,
-    color: tuple[int, int, int],
+    color: tuple[int, int, int] | int,
     *,
     weight: int = 600,
     anchor: str = "lt",
@@ -264,10 +264,12 @@ def _battery_tile(size: tuple[int, int], widget: WidgetText, *, vertical: bool =
 
 
 def render_forecast_tile(
-    size: tuple[int, int], forecast: WidgetText, accent: str = "yellow", *, legacy: bool = False
+    size: tuple[int, int], forecast: WidgetText, accent: str = "yellow", *, legacy: bool = False,
+    paper: bool = True,
 ) -> Image.Image:
     w, h = size
-    bg = _INKS.get(accent, YELLOW)
+    paper = paper and not legacy
+    bg = WHITE if paper else _INKS.get(accent, YELLOW)
     fg = foreground(bg)
     tile = Image.new("RGB", size, bg)
     d = _drawing(tile)
@@ -280,7 +282,14 @@ def render_forecast_tile(
     short = h < 146
     compact = w < 250
     header_size = 16 if short or compact else 23
-    if compact:
+    if paper and not compact and not short:
+        from .dashboard_paper import _mark
+
+        _mark(tile, pad, 10)
+        _text(d, title, pad + 38, 14, w // 2 - pad - 42, header_size, BLACK, weight=700)
+        _text(d, location, w - pad, 16, w // 2 - pad, 19, BLUE, weight=620, anchor="rt")
+        band_top = 60
+    elif compact:
         _text(d, title, pad, 8, w - 2 * pad, header_size, fg, weight=700)
         _text(d, location, pad, 28, w - 2 * pad, 14, fg)
         band_top = 50
@@ -306,14 +315,17 @@ def render_forecast_tile(
     band_h = bottom - band_top - 3
     wide = not legacy and w >= 600 and h >= 175
     col = (w - 2 * pad) / 7
-    if not compact:
+    if paper and not compact:
+        line_y = band_top - (10 if not short else 5)
+        d.line((pad, line_y, w - pad, line_y), fill=_INKS.get(accent, YELLOW), width=2)
+    elif not compact:
         d.line((pad, band_top - 5, w - pad, band_top - 5), fill=fg, width=1)
     for i, day in enumerate(days[:7]):
         x = round(pad + (i + 0.5) * col)
         label = date.fromisoformat(day.date).strftime("%a")
         _text(
             d,
-            date.fromisoformat(day.date).strftime("%A") if wide else label[:1] if compact else label,
+            date.fromisoformat(day.date).strftime("%A") if wide and not paper else label[:1] if compact else label,
             x,
             band_top,
             int(col) - 2,
@@ -327,12 +339,20 @@ def render_forecast_tile(
             icon_size = min(int(col) - 5, 68 if wide else 42, max(16, band_h // 3))
             icon_y = band_top + (29 if wide else 18 if compact else 22)
             condition = day.condition
-            symbol = Image.new("RGB", (128, 128), WEATHER_SKIES.get(condition, WHITE))
-            _paste_symbol(symbol, condition, 0, 0, 128)
-            swatch = symbol.resize((icon_size, icon_size), Image.Resampling.NEAREST)
-            mask = Image.new("L", (icon_size, icon_size))
-            ImageDraw.Draw(mask).ellipse((0, 0, icon_size - 1, icon_size - 1), fill=255)
-            tile.paste(swatch, (x - icon_size // 2, icon_y), mask)
+            if paper:
+                from .dashboard_paper import symbol as paper_symbol
+
+                icon_size = min(int(col) - 3, band_h // 2 - 4, 82)
+                icon_y = band_top + (20 if wide else 16)
+                art = paper_symbol(condition, icon_size)
+                tile.paste(art, (x - icon_size // 2, icon_y), art)
+            else:
+                symbol = Image.new("RGB", (128, 128), WEATHER_SKIES.get(condition, WHITE))
+                _paste_symbol(symbol, condition, 0, 0, 128)
+                swatch = symbol.resize((icon_size, icon_size), Image.Resampling.NEAREST)
+                mask = Image.new("L", (icon_size, icon_size))
+                ImageDraw.Draw(mask).ellipse((0, 0, icon_size - 1, icon_size - 1), fill=255)
+                tile.paste(swatch, (x - icon_size // 2, icon_y), mask)
         else:
             high_y, low_y = band_top + round(band_h * 0.34), band_top + round(band_h * 0.68)
         _text(
@@ -353,8 +373,8 @@ def render_forecast_tile(
             low_y,
             int(col) - 1,
             21 if wide else 13 if short or compact else 17,
-            fg,
-            weight=500,
+            BLUE if paper else fg,
+            weight=650 if paper else 500,
             anchor="mt",
         )
     return tile
@@ -383,12 +403,18 @@ def _generic_tile(
 
 
 def render_modern_dashboard(
-    config: dict[str, Any], widgets: list[WidgetText], *, legacy: bool = False
+    config: dict[str, Any], widgets: list[WidgetText], *, legacy: bool = False, paper: bool = True
 ) -> Image.Image:
+    from . import dashboard_paper
+
+    paper = paper and not legacy
     theme = config.get("theme") or {}
     primary = _INKS.get(theme.get("primary"), BLUE)
     accent_name = theme.get("accent", "yellow")
     accent = _INKS.get(accent_name, YELLOW)
+    # The blue/yellow preset gets the coordinated mat-and-frame artwork.
+    # Respect other selected colour schemes on their existing top tiles.
+    gallery = paper and (primary, accent) == (BLUE, YELLOW)
     image = Image.new("RGB", (800, 480), WHITE)
     if legacy:
         # Offers from dev.26–28 included a masthead in their checksummed artwork.
@@ -412,14 +438,18 @@ def render_modern_dashboard(
             bottom = bottom_cell * 240 - (3 if bottom_cell < 2 else 0)
             size = (right - x, bottom - y)
         kind = tile.get("source", {}).get("type")
-        if kind == "date":
+        if gallery and kind == "date":
+            art = dashboard_paper.date_tile(size, widget)
+        elif gallery and kind == "device_battery":
+            art = dashboard_paper.battery_tile(size, widget)
+        elif kind == "date":
             art = _date_tile(size, widget, primary, accent)
         elif kind == "device_battery":
             art = _battery_tile(size, widget, vertical=not legacy and size[0] < 250)
         elif kind == "forecast":
-            art = render_forecast_tile(size, widget, accent_name, legacy=legacy)
+            art = render_forecast_tile(size, widget, accent_name, legacy=legacy, paper=paper)
         elif tile["type"] == "weather_summary" or kind == "weather":
-            art = _weather_tile(size, widget)
+            art = dashboard_paper.weather_tile(size, widget) if gallery else _weather_tile(size, widget)
         else:
             art = _generic_tile(size, widget, kind, accent)
         mask = None

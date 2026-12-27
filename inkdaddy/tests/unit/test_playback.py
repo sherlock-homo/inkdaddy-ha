@@ -113,6 +113,67 @@ def test_frame_http_and_matter_reject_unmanaged_or_oversized_payloads(catalog, t
         prepare_matter_frame(db, device.device_uid, now=NOW)
 
 
+def test_offline_rotation_tracks_only_current_photo_inputs_and_schedule(catalog):
+    db, device, photo = catalog
+    second = Photo(original_filename="Other.png", stored_filename="other.png",
+                   original_path=photo.original_path, processed_path=photo.processed_path,
+                   processed_status="ready")
+    db.add(second)
+    db.flush()
+    device.overlay_dashboard_id = "@photo-details"
+    device.interlace_dashboard_id = "sample"
+    start = NOW.replace(minute=0)
+    update_playlist(db, device, [
+        {"type": "photo", "id": str(item.id)} for item in (photo, second, photo)
+    ], start)
+    slot = refresh_playback_slots(db, device, now=start, upcoming=False)
+    initial = playback.offline_rotation(db, device, slot, start + timedelta(seconds=8))
+    assert initial["interval_seconds"] == 1800 and initial["next_in_seconds"] == 1792
+    first_key, second_key = initial["roster"]
+    assert first_key == initial["photo_key"] == slot.render_key[:16]
+    assert second_key != first_key
+    later = start + timedelta(minutes=30)
+    dashboard = refresh_playback_slots(db, device, now=later, upcoming=False)
+    assert dashboard.source_type == "dashboard"
+    assert playback.offline_rotation(db, device, dashboard, later) == {
+        "roster": [first_key, second_key], "interval_seconds": 1800, "next_in_seconds": 1800,
+    }
+    # A frozen offer from before the edit cannot be tagged with the replacement key.
+    photo.checksum = "changed"
+    edited = playback.offline_rotation(db, device, slot, start)
+    assert first_key not in edited["roster"] and second_key in edited["roster"]
+    assert "photo_key" not in edited
+    db.delete(second)
+    db.flush()
+    assert playback.offline_rotation(db, device, dashboard, later)["roster"] == edited["roster"][:1]
+    apply_playback_action(db, device, "pause", later)
+    assert playback.offline_rotation(db, device, dashboard, later)["next_in_seconds"] == 0
+    device.overlay_dashboard_id = "sample"
+    assert playback.offline_rotation(db, device, slot, later) == {
+        "interval_seconds": 1800, "next_in_seconds": 0, "roster": [],
+    }
+
+
+def test_offline_rotation_caps_recent_distinct_photos_and_rolls_forward(catalog):
+    db, device, photo = catalog
+    photos = [Photo(original_filename=f"{i}.png", stored_filename=f"{i}.png",
+                    original_path=photo.original_path, processed_path=photo.processed_path,
+                    processed_status="ready") for i in range(35)]
+    db.add_all(photos)
+    db.flush()
+    update_playlist(db, device, [{"type": "photo", "id": str(p.id)} for p in photos], NOW)
+    first = refresh_playback_slots(db, device, now=NOW, upcoming=False)
+    initial = playback.offline_rotation(db, device, first, NOW)
+    later = NOW + timedelta(hours=1)
+    second = refresh_playback_slots(db, device, now=later, upcoming=False)
+    shifted = playback.offline_rotation(db, device, second, later)
+    assert initial["photo_key"] == first.render_key[:16]
+    assert shifted["photo_key"] == second.render_key[:16]
+    assert len(initial["roster"]) == len(shifted["roster"]) == 32
+    assert set(shifted["roster"]) - set(initial["roster"]) == {shifted["photo_key"]}
+    assert initial["photo_key"] in shifted["roster"]
+
+
 def test_change_refresh_interval_preserves_current_offer_and_round_trips_matter(catalog):
     from inkdaddy_hub.services.matter_frame_broker import load_matter_frame_payload
 
@@ -184,7 +245,8 @@ def test_photo_overlay_repairs_exact_offered_bytes_after_photo_and_layout_edits(
     if overlay_id == "@photo-details":
         tile, = json.loads(due.photo_render_json)["overlay"]
         assert tile["caption"] is True
-        assert tile["text"] == {"taken": "Nov 18, 2026", "age": "Today", "location": "Fixture city"}
+        assert tile["text"] == {"taken": "Nov 18, 2026", "age": "", "location": "Fixture city"}
+        assert tile["art_version"] == 3
         refresh_playback_slots(db, device, now=NOW)
         upcoming = db.scalars(select(PlaybackSlot).where(PlaybackSlot.scheduled_second > due.scheduled_second)).all()
         assert len(upcoming) == playback.UPCOMING_SLOTS
@@ -1256,15 +1318,18 @@ def test_unreadable_alternating_photo_uses_configured_dashboard(catalog):
     assert {slot["source_id"] for slot in playback_status(db, device, NOW)["upcoming"]} == {"chosen"}
 
 
-def test_unversioned_dashboard_snapshot_repairs_the_original_matter_offer(catalog, monkeypatch):
+@pytest.mark.parametrize("version", [1, 2])
+def test_historical_dashboard_snapshot_repairs_the_original_matter_offer(catalog, monkeypatch, version):
     db, device, _photo = catalog
     paint = playback.render_dashboard
     with monkeypatch.context() as old:
-        old.setattr(playback, "render_dashboard", lambda config, widgets: paint(config, widgets, art_version=1))
+        old.setattr(playback, "render_dashboard", lambda config, widgets: paint(config, widgets, art_version=version))
         offered = prepare_matter_frame(db, device.device_uid, now=NOW)
     slot = db.get(PlaybackSlot, (device.id, playback.epoch_second(offered.scheduled_at)))
     snapshot = json.loads(slot.dashboard_render_json)
-    assert snapshot.pop("art_version") == 2
+    assert snapshot.pop("art_version") == 3
+    if version == 2:
+        snapshot["art_version"] = version
     slot.dashboard_render_json = json.dumps(snapshot)
     db.commit()
     frame = db.scalar(select(Frame).where(Frame.frame_id == offered.frame_id))

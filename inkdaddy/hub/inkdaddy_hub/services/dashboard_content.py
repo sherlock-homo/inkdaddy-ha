@@ -73,11 +73,13 @@ class PhotoDetailsCaption:
 class PhotoOverlay:
     config: dict[str, Any]
     widgets: list[WidgetText | PhotoDetailsCaption]
+    art_version: int = 3
 
     @property
     def snapshot(self) -> list[dict[str, Any]]:
         return [
             {"x": tile["x"], "y": tile["y"], "w": tile["w"],
+             **({"art_version": self.art_version} if self.art_version >= 3 else {}),
              "agenda": isinstance(widget, AgendaText), "text": asdict(widget),
              **({"caption": True} if isinstance(widget, (PhotoCaption, PhotoDetailsCaption)) else {}),
              **({"forecast": True if isinstance(widget, _Dev28ForecastText) else 2, "accent": tile.get("accent", self.config.get("theme", {}).get("accent", "yellow"))}
@@ -102,15 +104,25 @@ class PhotoOverlay:
                 widgets.append(AgendaText(**tile["text"]))
             else:
                 widgets.append(WidgetText(**tile["text"]))
-        return cls({"widgets": snapshot}, widgets)
+        return cls({"widgets": snapshot}, widgets, snapshot[0].get("art_version", 2) if snapshot else 2)
 
     def render(self, image: Image.Image) -> Image.Image:
+        return Image.alpha_composite(image.convert("RGBA"), self.layer()).convert("RGB")
+
+    def layer(self) -> Image.Image:
         overlay = Image.new("RGBA", (800, 480))
         draw = ImageDraw.Draw(overlay)
+        if self.art_version >= 3:
+            draw.fontmode = "1"
         for tile, widget in zip(self.config["widgets"], self.widgets, strict=True):
             x = 17 + tile["x"] * 194
             w = tile["w"] * 194 - 10
             if isinstance(widget, PhotoDetailsCaption):
+                if self.art_version >= 3:
+                    from .dashboard_paper import draw_caption
+
+                    draw_caption(overlay, x, w, widget.taken, widget.location)
+                    continue
                 from .dashboard_art import draw_photo_caption
 
                 draw_photo_caption(overlay, x, w, widget.taken, widget.age, widget.location)
@@ -131,7 +143,8 @@ class PhotoOverlay:
                 height = 444 if tile.get("h") == 2 else 114
                 y = 462 - height if tile["y"] else 18
                 accent = tile.get("accent", self.config.get("theme", {}).get("accent", "yellow"))
-                art = render_forecast_tile((w, height), widget, accent, legacy=isinstance(widget, _Dev28ForecastText))
+                art = render_forecast_tile((w, height), widget, accent, legacy=isinstance(widget, _Dev28ForecastText),
+                                           paper=self.art_version >= 3)
                 overlay.paste(art, (x, y))
                 continue
             agenda = isinstance(widget, AgendaText)
@@ -140,8 +153,12 @@ class PhotoOverlay:
             if tile.get("h") == 2:
                 h = 444
             y = 462 - h if tile["y"] else 18
-            draw.rounded_rectangle((x, y, x + w, y + h), radius=12, fill=(255, 255, 255, 238),
-                                   outline=(0, 0, 0, 255), width=2)
+            if self.art_version >= 3:
+                draw.rectangle((x, y, x + w - 1, y + h - 1), fill="white")
+                draw.rectangle((x, y, x + 3, y + h - 1), fill="blue")
+            else:
+                draw.rounded_rectangle((x, y, x + w, y + h), radius=12, fill=(255, 255, 255, 238),
+                                       outline=(0, 0, 0, 255), width=2)
             _fit_text(draw, widget.label, (x + 13, y + 10), w - 26, 17, "black")
             if agenda:
                 for i, line in enumerate(lines):
@@ -150,7 +167,7 @@ class PhotoOverlay:
                 _fit_text(draw, widget.value, (x + 13, y + 39), w - 26, 33, "black")
                 if widget.detail:
                     _fit_text(draw, widget.detail, (x + 13, y + 83), w - 26, 16, "black")
-        return Image.alpha_composite(image.convert("RGBA"), overlay).convert("RGB")
+        return overlay
 
 
 def get_dashboard_record(db: Session, slug: str | None) -> Dashboard | None:
@@ -260,12 +277,9 @@ def resolve_photo_overlay(
         details = details.with_cached_place(photo.place_label)
         if not details.taken and not details.location:
             return None
-        if details.taken:
-            _, local = _site_context(db, timestamp)
-            age = photo_age(details.taken, local.date())
-            caption = PhotoDetailsCaption(f"{details.taken:%b %d, %Y}", age, details.location)
-        else:
-            caption = PhotoDetailsCaption("", "", details.location)
+        # Relative ages go stale without a controller. Keep that live value
+        # available as the separate Years ago widget on custom overlays.
+        caption = PhotoDetailsCaption(f"{details.taken:%b %d, %Y}" if details.taken else "", "", details.location)
         return PhotoOverlay({"widgets": [{"x": 0, "y": 1, "w": 2}]}, [caption])
     record = get_dashboard_record(db, overlay_id)
     if record is None and overlay_id != "sample":
@@ -454,12 +468,12 @@ def _entity_widget_text(
     return WidgetText(label or entity.name or entity.entity_id, value, detail)
 
 
-def render_dashboard(config: dict[str, Any], widgets: list[WidgetText], *, art_version: int = 2) -> Image.Image:
+def render_dashboard(config: dict[str, Any], widgets: list[WidgetText], *, art_version: int = 3) -> Image.Image:
     from .dashboard_art import render_modern_dashboard
 
-    if art_version not in (1, 2):
+    if art_version not in (1, 2, 3):
         raise ValueError("Unsupported dashboard art version.")
-    return render_modern_dashboard(config, widgets, legacy=art_version == 1)
+    return render_modern_dashboard(config, widgets, legacy=art_version == 1, paper=art_version == 3)
 
 
 def render_legacy_dashboard(config: dict[str, Any], widgets: list[WidgetText]) -> Image.Image:

@@ -1,5 +1,12 @@
 # inkDaddy Home Assistant repository checklist
 
+## 2026-12-27 · Blue and violet frame
+
+- [x] Replace dark caption styling and forecast backgrounds. Check text, fidelity, preview and saved layouts.
+- [x] Keep photo-only cache keys stable across repeats, send roster and slot timing, preserve v3 compatibility and receipts.
+- [x] Run renderer, delivery and controller tests. 326 Python and six controller tests passed, including loopback CASE and BDX.
+- [ ] Verify the packaged upgrade on the paired frame.
+
 ## Full-screen dashboard layout
 
 - [x] Open the entire frame to the dashboard grid and match the editor and preview to it.

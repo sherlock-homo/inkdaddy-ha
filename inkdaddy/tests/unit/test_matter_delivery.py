@@ -36,6 +36,7 @@ class ControllerStub:
     def __init__(self, identity):
         self.identity = identity
         self.sent = []
+        self.schedules = []
         self.state = "queued"
         self.wrong_id = False
         self.mirrored = []
@@ -45,11 +46,12 @@ class ControllerStub:
         assert code == "12345678901"
         return self.identity
 
-    def send(self, node_id, transfer_id, payload, digest):
+    def send(self, node_id, transfer_id, payload, digest, cache):
         assert len(payload) == 192000
         assert hashlib.sha256(payload).hexdigest() == digest
         assert digest[:24] != transfer_id
         self.sent.append((node_id, transfer_id))
+        self.schedules.append(cache)
         return {"transfer_id": transfer_id, "state": "queued"}
 
     def receipt(self, node_id, transfer_id):
@@ -173,14 +175,14 @@ def test_delivery_worker_prioritizes_the_first_frame(tmp_path, monkeypatch, deli
         calls.append("actions")
         return [{"event_number": "1", "action": "next_content"}]
 
-    def send(target, transfer_id, payload, digest):
+    def send(target, transfer_id, payload, digest, cache):
         calls.append("send")
         with sessions() as db:
             assert db.get(MatterFrameBinding, device_id).last_action_number == "1"
             schedule = db.get(Playback, device_id)
             assert schedule.anchor_position == 1
             assert schedule.paused is (case == "paused")
-        return original_send(target, transfer_id, payload, digest)
+        return original_send(target, transfer_id, payload, digest, cache)
 
     def mirror(target, playing):
         assert target == node and playing is (case != "paused")
@@ -202,6 +204,11 @@ def test_delivery_worker_prioritizes_the_first_frame(tmp_path, monkeypatch, deli
     monkeypatch.setattr(stop, "wait", lambda _timeout: stop.set())
     matter_delivery.run_matter_delivery(stop, controller)
     assert calls == expected
+    if case != "prepare_error":
+        schedule = controller.schedules[-1]
+        assert schedule["roster"] == [] and "photo_key" not in schedule
+        assert schedule["interval_seconds"] == 3600
+        assert schedule["next_in_seconds"] == (0 if case == "paused" else 3300)
     with sessions() as db:
         assert (db.get(MatterPlaybackIntent, device_id) is not None) is (case == "initial")
 

@@ -19,7 +19,7 @@ const revision = Number(process.argv[3] ?? 2);
 const token = randomBytes(24).toString("hex");
 const send = (data) => stdout.write(`INKDADDY_E2E ${JSON.stringify(data)}\n`);
 assert(storagePath, "Provide an isolated matter.js store.");
-assert([2, 3].includes(revision), "Provide a supported frame cluster revision.");
+assert([2, 3, 4].includes(revision), "Provide a supported frame cluster revision.");
 Logger.defaultLogLevel = LogLevel.ERROR;
 Environment.default.vars.set("storage.path", storagePath);
 Environment.default.vars.set("mdns.networkinterface", process.platform === "darwin" ? "lo0" : "lo");
@@ -81,20 +81,40 @@ let http;
 let offer;
 let acceptanceCount = 0;
 let receiptReads = 0;
+const resident = new Map();
 class PlaybackPeer extends ClusterBehavior.for(PeerCluster) {
-  queueFrame({ transferId, length, sha256, packing, encodedLength }) {
+  queueFrame({ transferId, length, sha256, packing, encodedLength, ...cache }) {
     const session = this.context.session;
     assert(session instanceof NodeSession && !session.isPase);
     assert.equal(length, FRAME_BYTES);
+    const key = cache.photoKey && Buffer.from(cache.photoKey).toString("hex");
+    if (revision < 4) {
+      assert.deepEqual(cache, {}, "Old firmware must not be sent cache instructions");
+    } else {
+      assert(cache.intervalSeconds >= 300 && cache.intervalSeconds <= 216000);
+      assert(cache.nextInSeconds >= 0 && cache.nextInSeconds <= cache.intervalSeconds);
+      const keys = new Set(Buffer.from(cache.roster).toString("hex").match(/.{16}/g));
+      assert(keys.size <= 32 && (!key || keys.has(key)));
+      for (const candidate of resident.keys()) if (!keys.has(candidate)) resident.delete(candidate);
+    }
     if (packing === undefined) {
       assert.equal(encodedLength, undefined, "Raw offers must omit both packing fields");
     } else {
-      assert.equal(revision, 3, "A legacy peer must receive raw offers");
+      assert(revision >= 3, "A legacy peer must receive raw offers");
       assert([1, 2].includes(packing), "Unknown frame packing");
       assert(Number.isInteger(encodedLength) && encodedLength > 0 && encodedLength < length);
     }
     acceptanceCount++;
     const expected = Buffer.from(sha256).toString("hex");
+    const fabricIndex = session.fabric?.fabricIndex;
+    assert(fabricIndex);
+    if (key && resident.get(key) === expected) {
+      const download = Promise.resolve({
+        byte_count: length, wire_byte_count: 0, sha256: expected, transport: "CASE/cache",
+      });
+      offer = { transferId, download, displayed: false, fabricIndex, key };
+      return;
+    }
     const suffix = packing === undefined ? "raw" : "packed";
     const download = pullFrame(display, session, transferId, {
       length: encodedLength ?? length,
@@ -117,9 +137,7 @@ class PlaybackPeer extends ClusterBehavior.for(PeerCluster) {
       };
     });
     download.catch(() => {});
-    const fabricIndex = session.fabric?.fabricIndex;
-    assert(fabricIndex);
-    offer = { transferId, download, displayed: false, fabricIndex };
+    offer = { transferId, download, displayed: false, fabricIndex, key };
   }
 
   getReceipt({ transferId }) {
@@ -190,6 +208,7 @@ try {
         const verified = await offer.download;
         if (request.action === "display") {
           offer.displayed = true;
+          if (offer.key) resident.set(offer.key, verified.sha256);
           await emitReceipt(panel, offer.transferId, 2, 163, offer.fabricIndex);
         } else {
           assert.equal(request.action, "download");

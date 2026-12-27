@@ -1,3 +1,9 @@
+## 0.2.0-dev.30
+
+- Show the capture date and place on a compact paper caption with blue, violet and gold accents. Omit the changing age from the built-in caption so cached photos stay accurate offline.
+- Place the seven-day forecast directly on the paper and improve the legibility of dates, icons and temperatures.
+- Tell compatible frames which photos can be reused locally and when to advance after a missed update. Send dashboards live. Earlier firmware continues to receive complete frames.
+
 ## 0.2.0-dev.29
 
 - The dashboard grid fills the frame. The starter layout puts the date, current weather and battery across the top and the seven-day forecast across the bottom.

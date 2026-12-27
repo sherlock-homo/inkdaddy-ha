@@ -38,6 +38,7 @@ from .dashboard_content import (
     AgendaText,
     ForecastDay,
     ForecastText,
+    PHOTO_DETAILS_OVERLAY,
     PhotoOverlay,
     WidgetText,
     dashboard_config,
@@ -54,6 +55,7 @@ from .photos import load_color_managed_photo, load_processed_photo, sweep_untrac
 from .rendering import build_frame_manifest
 
 UPCOMING_SLOTS = 5
+MAX_ROSTER_KEYS = 32
 MAX_RAW_FRAME_BYTES = 800 * 480 // 2
 ACTION_NAMES = {"next_content", "previous_content", "refresh_current", "pause", "play"}
 SUCCESS_RESULTS = {"displayed_hub_frame", "ok", "refresh:ok"}
@@ -181,6 +183,73 @@ def _expand_playback(db: Session, device: Device, playback: Playback) -> list[So
         dashboard = Source("dashboard", device.interlace_dashboard_id)
         return [entry for photo in result for entry in (photo, dashboard)] or [dashboard]
     return result or [Source("dashboard", "sample")]
+
+
+def _photo_version(
+    photo: Photo, source: Source, metadata: stat_result, overlay: PhotoOverlay | None,
+) -> tuple[object, ...]:
+    original = asset_stat(get_settings().data_dir, "originals", photo.original_path)
+    version = (
+        source.type, source.id, photo.original_filename, photo.checksum, _photo_asset_signature(metadata),
+        PHOTO_DITHER_VERSION, _PHOTO_COLOR_VERSION,
+        _photo_asset_signature(original) if original else None,
+    )
+    return (*version, "photo-overlay-v1", overlay.snapshot) if overlay is not None else version
+
+
+def offline_rotation(
+    db: Session, device: Device, slot: PlaybackSlot, now: datetime | None = None,
+) -> dict[str, object] | None:
+    """Describe the allowed local photo rotation when sending an actual offer.
+
+    Keys identify eligible render inputs. Only a full canonical SHA-256 can
+    satisfy an online offer. Never associate frozen artwork with edited inputs.
+    """
+    playback = db.get(Playback, device.id)
+    interval = slot_interval_seconds(device)
+    if not playback or not 300 <= interval <= 216000:
+        return None
+    now = now or _utc_now()
+    due = _scheduled_second(device, playback, now)
+    next_in = _next_scheduled_second(playback, due, interval) - epoch_second(now)
+    schedule: dict[str, object] = {
+        "interval_seconds": interval,
+        "next_in_seconds": 0 if playback.paused else min(interval, max(1, next_in)),
+        "roster": [],
+    }
+    # Live widgets may contain stale weather, calendar entries or sensor data.
+    # An empty roster explicitly withdraws previously authorized photographs.
+    if device.overlay_dashboard_id not in (None, "", PHOTO_DETAILS_OVERLAY):
+        return schedule
+    sources = _expand_playback(db, device, playback)
+    position = _position(playback, due, interval)
+    # For long playlists keep the most recent distinct photos in their
+    # playlist order, so advancing one slot retires at most one entry.
+    window: set[Source] = set()
+    for offset in range(len(sources)):
+        entry = sources[(position - offset) % len(sources)]
+        if entry.type == "photo":
+            window.add(entry)
+            if len(window) == MAX_ROSTER_KEYS:
+                break
+    roster: list[str] = []
+    for source in dict.fromkeys(sources):
+        if source not in window:
+            continue
+        photo = db.get(Photo, int(source.id))
+        metadata = asset_stat(get_settings().data_dir, "processed", photo.processed_path) if photo else None
+        if not photo or not metadata:
+            continue
+        overlay = resolve_photo_overlay(db, device.overlay_dashboard_id, now, device, photo=photo)
+        render_key = _render_key(_photo_version(photo, source, metadata, overlay))
+        key = render_key[:16]
+        if key == "0000000000000000" or key in roster:
+            continue
+        roster.append(key)
+        if slot.source_type == "photo" and slot.source_id == source.id and slot.render_key == render_key:
+            schedule["photo_key"] = key
+    schedule["roster"] = roster
+    return schedule
 
 
 def update_playlist(
@@ -456,12 +525,6 @@ def _prepare_slot(
     version: tuple[object, ...]
     if photo and photo_metadata:
         title = photo.original_filename
-        original_metadata = asset_stat(data_dir, "originals", photo.original_path)
-        version = (
-            source.type, source.id, title, photo.checksum, _photo_asset_signature(photo_metadata),
-            PHOTO_DITHER_VERSION, _PHOTO_COLOR_VERSION,
-            _photo_asset_signature(original_metadata) if original_metadata else None,
-        )
         overlay = resolve_photo_overlay(
             db, device.overlay_dashboard_id, manual_requested_at or scheduled_time(scheduled_second),
             device, photo=photo, observed_at=observed_at,
@@ -469,7 +532,7 @@ def _prepare_slot(
         )
         if overlay is not None:
             overlay_snapshot = overlay.snapshot
-            version = (*version, "photo-overlay-v1", overlay_snapshot)
+        version = _photo_version(photo, source, photo_metadata, overlay)
     else:
         source = Source("dashboard", source.id if source.type == "dashboard" else device.interlace_dashboard_id or "sample")
         dashboard = get_dashboard_record(db, source.id)
@@ -491,7 +554,7 @@ def _prepare_slot(
             time_kind="manual" if manual_requested_at is not None else "scheduled",
         )
         title = dashboard.name if dashboard else str(config.get("name", "Home Overview"))
-        dashboard_snapshot = {"art_version": 2, "config": config, "widgets": [asdict(widget) for widget in widgets]}
+        dashboard_snapshot = {"art_version": 3, "config": config, "widgets": [asdict(widget) for widget in widgets]}
         version = ("color-dashboard-v1", source.type, source.id, title, dashboard_snapshot)
         if repair_frame is not None and slot is not None:
             if slot.render_key != _render_key(version):
@@ -547,8 +610,8 @@ def _prepare_slot(
                     db, device, scheduled_second, Source("dashboard", device.interlace_dashboard_id or "sample"),
                     observed_at=observed_at, manual_requested_at=manual_requested_at,
                 )
-            image = _framed_photo(image, overlay)
-            raw, checksum = raw_photo_frame(image)
+            image = _framed_photo(image)
+            raw, checksum = _pack_photo(image, overlay)
         else:
             image = painter(config, widgets)
             raw, checksum = raw_frame_from_image(image, dither=True)
@@ -581,10 +644,19 @@ def _prepare_slot(
     return slot
 
 
-def _framed_photo(image: Image.Image, overlay: PhotoOverlay | None) -> Image.Image:
+def _framed_photo(image: Image.Image) -> Image.Image:
     if image.size != (800, 480):
         image = image.resize((800, 480), Image.Resampling.LANCZOS)
-    return overlay.render(image) if overlay is not None else image
+    return image
+
+
+def _pack_photo(image: Image.Image, overlay: PhotoOverlay | None) -> tuple[bytes, str]:
+    if overlay is None:
+        return raw_photo_frame(image)
+    if overlay.art_version < 3:
+        # Previously offered frames merged the overlay before error diffusion.
+        return raw_photo_frame(overlay.render(image))
+    return raw_photo_frame(image, overlay=overlay.layer())
 
 
 def _repair_photo_frame(db: Session, slot: PlaybackSlot, frame: Frame) -> None:
@@ -613,8 +685,8 @@ def _repair_photo_frame(db: Session, slot: PlaybackSlot, frame: Frame) -> None:
             image = load_image()
             if image is None:
                 continue
-            image = _framed_photo(image, overlay)
-            renderers = (raw_photo_frame,) if overlay is not None else (
+            image = _framed_photo(image)
+            renderers = (lambda image: _pack_photo(image, overlay),) if overlay is not None else (
                 raw_photo_frame, lambda image: raw_frame_from_image(image, dither=True),
             )
             for render in renderers:

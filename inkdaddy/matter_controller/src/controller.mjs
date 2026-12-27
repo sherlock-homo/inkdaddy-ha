@@ -5,7 +5,7 @@ import { QrPairingCodeCodec, Status, StatusResponseError } from "@matter/main/ty
 import { mkdir } from "node:fs/promises";
 import { FrameBdxProtocol } from "./frame-bdx.mjs";
 import { encodeFrame, selectFrameEncoding } from "./frame-packing.mjs";
-import { FRAME_BYTES, FRAME_ENDPOINT, FRAME_PACKING_REVISION, FrameCluster, FramePacking, frameStates, nodeUidPattern, playbackActions } from "./wire.mjs";
+import { FRAME_BYTES, FRAME_CACHE_REVISION, FRAME_ENDPOINT, FRAME_PACKING_REVISION, FrameCluster, FramePacking, frameStates, nodeUidPattern, playbackActions } from "./wire.mjs";
 
 const MAX_RECEIPTS_PER_NODE = 32;
 const MAX_ACTIONS_PER_NODE = 1024;
@@ -107,21 +107,20 @@ export class InkDaddyController {
     return null;
   }
 
-  async #supportsFramePacking(peer, nodeId) {
+  async #frameRevision(peer, nodeId) {
     const cached = this.#frameCapabilities.get(nodeId);
-    if (cached && cached.expiresAt > Date.now()) return cached.supported;
+    if (cached && cached.expiresAt > Date.now()) return cached.revision;
     let revision;
     try {
       revision = await this.#readAttribute(peer, {
         endpointId: FRAME_ENDPOINT, clusterId: FrameCluster.id, attributeId: 0xfffd,
       });
     } catch {
-      return false;
+      return 0;
     }
-    if (!Number.isInteger(revision)) return false;
-    const supported = revision >= FRAME_PACKING_REVISION;
-    this.#frameCapabilities.set(nodeId, { supported, expiresAt: Date.now() + FRAME_CAPABILITY_TTL_MS });
-    return supported;
+    if (!Number.isInteger(revision)) return 0;
+    this.#frameCapabilities.set(nodeId, { revision, expiresAt: Date.now() + FRAME_CAPABILITY_TTL_MS });
+    return revision;
   }
 
   async #identity(peer, refresh = false, expectedUid) {
@@ -205,21 +204,21 @@ export class InkDaddyController {
     throw new ControllerError(502, "Matter returned no command response.");
   }
 
-  queueFrame(nodeId, transferId, raw, digest) {
+  queueFrame(nodeId, transferId, raw, digest, cache) {
     const key = `${nodeId}:${transferId}`;
     const inFlight = this.#inFlight.get(key);
     if (inFlight) {
       if (inFlight.digest !== digest) throw new ControllerError(409, "The transfer ID already names different frame bytes.");
       return inFlight.result;
     }
-    const flight = { digest, offered: false };
+    const flight = { digest, cache, offered: false };
     this.#inFlight.set(key, flight);
     flight.result = this.#queueFrame(nodeId, transferId, raw, flight).finally(() => this.#inFlight.delete(key));
     return flight.result;
   }
 
   async #queueFrame(nodeId, transferId, raw, flight) {
-    const { digest } = flight;
+    const { digest, cache } = flight;
     const peer = this.#findPeer(nodeId);
     const record = this.#record(nodeId);
     if (!record.device_uid) throw new ControllerError(409, "This Matter node has no verified inkDaddy device UID.");
@@ -230,6 +229,7 @@ export class InkDaddyController {
       return storedReceipt(transferId, known);
     }
     const firstOffer = !known;
+    const revision = firstOffer || (cache && known.state !== "queued") ? await this.#frameRevision(peer, nodeId) : 0;
     let packing, payload;
     if (known) {
       packing = known.packing ?? FramePacking.Raw;
@@ -238,7 +238,7 @@ export class InkDaddyController {
         throw new ControllerError(409, "The frame no longer matches its stored transfer encoding.");
       }
     } else {
-      ({ packing, payload } = selectFrameEncoding(raw, await this.#supportsFramePacking(peer, nodeId)));
+      ({ packing, payload } = selectFrameEncoding(raw, revision >= FRAME_PACKING_REVISION));
     }
     if (!this.#bdx.stage(peer.peerAddress, transferId, payload, digest, packing)) {
       throw new ControllerError(409, "The display already has frames available for transfer.");
@@ -260,6 +260,9 @@ export class InkDaddyController {
     if (known.state === "queued") return receipt(transferId, "queued");
     const fields = { transferId, sha256: Buffer.from(digest, "hex"), length: FRAME_BYTES };
     if (packing !== FramePacking.Raw) Object.assign(fields, { packing, encodedLength: payload.length });
+    // Staging is local. A revision 4 peer with matching artwork can send its
+    // usual display receipt without starting BDX. Only a miss pulls the bytes.
+    if (cache && revision >= FRAME_CACHE_REVISION) Object.assign(fields, cache);
     flight.offered = true;
     try {
       await this.#invoke(peer, FrameCluster, FRAME_ENDPOINT, "queueFrame", fields);
@@ -271,7 +274,7 @@ export class InkDaddyController {
       }
       if (error instanceof StatusResponseError || (error instanceof ControllerError && error.status === 409)) {
         // A first invoke explicitly refused by the peer has no download to recover.
-        if (packing !== FramePacking.Raw) this.#frameCapabilities.delete(nodeId);
+        if (packing !== FramePacking.Raw || fields.roster) this.#frameCapabilities.delete(nodeId);
         if (firstOffer) {
           this.#bdx.release(peer.peerAddress, transferId);
           record.offers = record.offers.filter(offer => offer !== known);

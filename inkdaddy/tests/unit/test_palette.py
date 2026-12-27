@@ -46,3 +46,14 @@ class PaletteTests(unittest.TestCase):
         self.assertEqual(set(pigments), {0, 1})
         # A half-scale sRGB input reflects about 21.6% of the nominal white.
         self.assertAlmostEqual(pigments.count(1) / len(pigments), 0.216, delta=0.015)
+
+    def test_exact_overlay_does_not_recolor_or_redither_surrounding_pixels(self):
+        photo = Image.linear_gradient("L").resize((256, 160))
+        layer = Image.new("RGBA", photo.size)
+        layer.paste((0, 0, 255, 255), (15, 31, 47, 147))
+        raw, _ = raw_photo_frame(photo)
+        composite, _ = raw_photo_frame(photo, overlay=layer)
+        expected = unpack_indices(raw, 256 * 160)
+        for y in range(31, 147):
+            expected[256 * y + 15:256 * y + 47] = [5] * 32
+        self.assertEqual(composite, pack_indices(expected))

@@ -23,6 +23,7 @@ from .playback import (
     SUCCESS_RESULTS,
     begin_playback_write,
     epoch_second,
+    offline_rotation,
     read_frame_bytes,
     refresh_playback_slots,
     repair_playback_frame,
@@ -143,6 +144,21 @@ def prepare_matter_frame(
         source_id=slot.source_id,
         scheduled_at=scheduled_time(previous.scheduled_second),
     )
+
+
+def matter_cache_schedule(
+    db: Session, device: Device, offer: MatterFrameOffer,
+) -> dict[str, object] | None:
+    """Only inspect the roster when sending, outside routine receipt polling."""
+    slot = db.get(PlaybackSlot, (device.id, epoch_second(offer.scheduled_at)))
+    if slot is None or slot.frame_id != offer.frame_id:
+        return None
+    try:
+        return offline_rotation(db, device, slot)
+    except (OSError, ValueError):
+        # An unreadable source elsewhere in the playlist must not prevent
+        # delivery of the current, verified frame.
+        return None
 
 
 def load_matter_frame_payload(db: Session, device: Device, offer: MatterFrameOffer) -> bytes:

@@ -8,9 +8,11 @@ from inkdaddy_hub.services.home_assistant import _WEATHER_STATES
 from inkdaddy_hub.services.palette import WAVESHARE_7COLOR_6, raw_frame_from_image
 from inkdaddy_hub.services.weather_art import (
     BLACK,
+    BLUE,
     GREEN,
     RED,
     WEATHER_SKIES,
+    WHITE,
     YELLOW,
     foreground,
 )
@@ -129,5 +131,32 @@ def test_forecast_overlay_preserves_original_footer_only_on_saved_offers():
     old_art = render_forecast_tile((766, 114), forecast, legacy=True)
     assert replay.render(original).crop((17, 18, 783, 132)).tobytes() == old_art.tobytes()
     footer = (666, 116, 767, 132)
-    assert current.crop(footer).getcolors() == [(101 * 16, YELLOW)]
+    assert current.crop(footer).getcolors() == [(101 * 16, WHITE)]
+    dev29 = [{k: v for k, v in overlay.snapshot[0].items() if k != "art_version"}]
+    assert PhotoOverlay.from_snapshot(dev29).render(original).crop(footer).getcolors() == [(101 * 16, YELLOW)]
     assert len(replay.render(original).crop(footer).getcolors()) > 1
+
+
+def test_paper_dashboard_produces_exact_inks_on_a_clear_forecast():
+    from inkdaddy_hub.services.dashboard import SAMPLE_DASHBOARD, load_dashboard_yaml
+
+    cfg = load_dashboard_yaml(SAMPLE_DASHBOARD)
+    days = tuple(ForecastDay(str(date(2026, 12, 22) + timedelta(days=i)), 52, 43, "rainy") for i in range(7))
+    values = [
+        WidgetText("Weather", "Rainy", "52 °F"),
+        ForecastText("7-day forecast", "Atlanta", unit="F", days=days),
+        WidgetText("Battery", "20%"),
+        WidgetText("Date", "Tue, Dec 22"),
+    ]
+    art = render_dashboard(cfg, values)
+    assert art.size == (800, 480)
+    assert {ink for _, ink in art.getcolors()} <= set(WAVESHARE_7COLOR_6.colors)
+    assert {ink for _, ink in art.crop((0, 54, 196, 172)).getcolors()} == {RED, BLUE, WHITE}
+    assert sum(art.getpixel((x, 199)) == RED for x in range(603, 800)) == round(131 * 0.20)
+    assert all(art.getpixel((x, y)) == WHITE for x in (0, 799) for y in range(480))
+    # No sky disk, tint, or coloured band behind any of the seven rain symbols.
+    assert {ink for _, ink in art.crop((0, 326, 800, 398)).getcolors()} == {BLUE, WHITE}
+    prior = render_dashboard(cfg, values, art_version=2)
+    assert prior.getpixel((799, 479)) == YELLOW
+    assert prior.getpixel((799, 0)) == BLACK
+    assert prior.getpixel((0, 0)) == BLUE

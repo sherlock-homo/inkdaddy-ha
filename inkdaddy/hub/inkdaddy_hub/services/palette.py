@@ -149,7 +149,7 @@ def raw_frame_from_image(
     return _pack_frame(values, palette.bits_per_pixel)
 
 
-def raw_photo_frame(image: Image.Image) -> tuple[bytes, str]:
+def raw_photo_frame(image: Image.Image, *, overlay: Image.Image | None = None) -> tuple[bytes, str]:
     # Adjacent panel pixels average in light. Diffuse errors in linear sRGB so
     # mixes preserve the brightness of midtones in the nominal panel palette.
     palette = WAVESHARE_7COLOR_6
@@ -159,14 +159,30 @@ def raw_photo_frame(image: Image.Image) -> tuple[bytes, str]:
         # Use only black and white when the input is entirely monochrome.
         grayscale = red.point(_LINEAR_SRGB).convert("1", dither=Image.Dither.FLOYDSTEINBERG)
         values = grayscale.convert("L").tobytes().translate(_MONOCHROME_TO_PANEL)
-        return _pack_frame(values, palette.bits_per_pixel)
-
-    linear_image = rgb_image.point(_LINEAR_SRGB * 3)
-    linear_palette = tuple(
-        (_LINEAR_SRGB[red], _LINEAR_SRGB[green], _LINEAR_SRGB[blue])
-        for red, green, blue in palette.colors
-    )
-    values = _dither_to_panel_values(linear_image, linear_palette, palette.packed_values)
+    else:
+        linear_image = rgb_image.point(_LINEAR_SRGB * 3)
+        linear_palette = tuple(
+            (_LINEAR_SRGB[red], _LINEAR_SRGB[green], _LINEAR_SRGB[blue])
+            for red, green, blue in palette.colors
+        )
+        values = _dither_to_panel_values(linear_image, linear_palette, palette.packed_values)
+    if overlay is not None:
+        # Composite exact inks *after* error diffusion. This keeps a caption
+        # from tinting monochrome photos or disturbing neighbouring pixels.
+        if overlay.mode != "RGBA" or overlay.size != image.size:
+            raise ValueError("Photo artwork must be a full-size RGBA layer.")
+        box = overlay.getbbox()
+        if box is not None:
+            art = overlay.crop(box)
+            alpha = art.getchannel("A")
+            if any(alpha.histogram()[1:255]):
+                raise ValueError("Photo artwork must use hard pigment edges.")
+            pigments = _dither_to_panel_values(
+                art.convert("RGB"), palette.colors, palette.packed_values, dither=Image.Dither.NONE,
+            )
+            canvas = Image.frombytes("L", image.size, values)
+            canvas.paste(Image.frombytes("L", art.size, pigments), box, alpha)
+            values = canvas.tobytes()
     return _pack_frame(values, palette.bits_per_pixel)
 
 
@@ -174,12 +190,14 @@ def _dither_to_panel_values(
     rgb_image: Image.Image,
     colors: tuple[tuple[int, int, int], ...],
     panel_values: tuple[int, ...],
+    *,
+    dither: Image.Dither = Image.Dither.FLOYDSTEINBERG,
 ) -> bytes:
     palette_image = Image.new("P", (1, 1))
     padding = 256 - len(colors)
     swatches = colors + (colors[-1],) * padding
     palette_image.putpalette([channel for color in swatches for channel in color])
-    indices = rgb_image.quantize(palette=palette_image, dither=Image.Dither.FLOYDSTEINBERG)
+    indices = rgb_image.quantize(palette=palette_image, dither=dither)
     translation = bytes(panel_values) + bytes([panel_values[-1]]) * padding
     return indices.tobytes().translate(translation)
 

@@ -568,8 +568,11 @@ widgets:
     assert software.call("counts") == {"acceptance_count": 4, "receipt_reads": 0}
 
 
-@pytest.mark.parametrize("peer", [3], indirect=True, ids=["revision-3-palette"])
-def test_palette_photo_to_case_bdx_and_display_receipt(peer, app_catalog, monkeypatch):
+@pytest.mark.parametrize(
+    ("peer", "cached"), [(3, False), (4, True)], indirect=["peer"],
+    ids=["revision-3-palette", "revision-4-photo-cache"],
+)
+def test_palette_photo_to_case_bdx_and_display_receipt(peer, cached, app_catalog, monkeypatch):
     software, ready = peer
     client, sessions, clock = app_catalog
     controller = MatterController(ready["port"], ready["token"])
@@ -623,7 +626,14 @@ def test_palette_photo_to_case_bdx_and_display_receipt(peer, app_catalog, monkey
         db.commit()
     forced = matter_delivery.deliver_frame(controller, device_id, target, None, now=4_603)
     assert forced is not None and forced.transfer_id != attempt.transfer_id
-    assert expect_download(software, forced.transfer_id, expected, packing=2) == checksum
+    if cached:
+        assert software.call("download", transfer_id=forced.transfer_id) == {
+            "transport": "CASE/cache", "wire_byte_count": 0, "byte_count": len(expected),
+            "sha256": checksum, "displayed": False,
+        }
+        assert response_json(client.get(route))["current"] == pending
+    else:
+        assert expect_download(software, forced.transfer_id, expected, packing=2) == checksum
     finish_display(software, controller, device_id, target, forced, now=4_608)
     assert software.call("counts") == {"acceptance_count": 2, "receipt_reads": 0}
 

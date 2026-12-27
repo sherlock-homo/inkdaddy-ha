@@ -16,6 +16,7 @@ from .matter_controller import MatterController, MatterControllerError, event_nu
 from .matter_frame_broker import (
     MatterFrameError,
     load_matter_frame_payload,
+    matter_cache_schedule,
     prepare_matter_frame,
     record_matter_frame_receipt,
 )
@@ -177,13 +178,14 @@ def deliver_frame(
             db.commit()
             return attempt
         payload = None if attempt.submitted else load_matter_frame_payload(db, device, offer)
+        cache = matter_cache_schedule(db, device, offer) if payload is not None else None
         db.commit()
 
     try:
         if payload is None:
             response = _delivery_receipt(controller, target, attempt, now)
         else:
-            response = controller.send(target, offer.transfer_id, payload, offer.sha256)
+            response = controller.send(target, offer.transfer_id, payload, offer.sha256, cache)
         state = response.get("state")
         if response.get("transfer_id") != offer.transfer_id:
             raise MatterControllerError("The Matter receipt did not match the pending transfer.")
