@@ -1,12 +1,22 @@
 # inkDaddy Home Assistant repository checklist
 
+## 2026-12-29 · Power and dashboard
+
+- [x] Separate plug-in and battery intervals. Migrate the current battery schedule and default external power to ten minutes per screen.
+- [x] Show connected power and verified charge status on battery displays. Handle older devices and unknown states.
+- [x] Reproduce and fix intermittent weekly forecast gaps. Test provider failure and local dates.
+- [x] Add selectable dashboard Dark Mode. Preserve light layouts, photos, labels and prior transfer replay.
+- [x] Verify controller, schedule, previews and additive migration with software Matter peers. Check the app backup before deployment.
+- [ ] Compare settings, assets and display receipts after the app and firmware updates.
+
 ## 2026-12-27 · Portrait typography
 
 - [x] Fit unboxed photo details to each image’s subject, local contrast and negative space. Keep historical deliveries reproducible.
 - [x] Simplify dashboard hierarchy, color and forecast. Verify real 800 × 480 panel previews.
 - [x] Exercise busy, quiet, light and dark photos, cached delivery and dashboard replay. 339 Python tests, six controller tests and the frontend build passed.
 - [x] Back up the running app before deployment. No schema changes. Restore the previous app and data if startup, media integrity or paired playback regresses.
-- [ ] Publish only the tested companion code and upgrade the app. Check media, settings, frame receipts and offline cache.
+- [x] Publish the tested companion code and upgrade the app. Media and saved settings survived. Installed renderer matched the local photo and dashboard outputs.
+- [ ] Confirm frame receipts and offline cache on hardware.
 
 ## 2026-12-27 · Blue and violet frame
 

@@ -152,6 +152,9 @@ class Device(Base, TimestampMixin):
     provisioned: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     mesh_connected: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     refresh_interval_minutes: Mapped[int] = mapped_column(Integer, default=60, nullable=False)
+    plugged_interval_minutes: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
+    power_mode: Mapped[str] = mapped_column(String(8), default="auto", nullable=False)
+    power_state: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     interlace_dashboard_id: Mapped[str | None] = mapped_column(String(128))
     overlay_dashboard_id: Mapped[str | None] = mapped_column(String(128))
     selected_source_type: Mapped[str] = mapped_column(String(32), default="dashboard", nullable=False)
@@ -171,6 +174,7 @@ class DeviceStatusHistory(Base, TimestampMixin):
     device_id: Mapped[int] = mapped_column(ForeignKey("devices.id"), nullable=False)
     battery_percent: Mapped[float | None] = mapped_column(Float)
     battery_voltage: Mapped[float | None] = mapped_column(Float)
+    power_state: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     status: Mapped[str] = mapped_column(String(64), nullable=False)
     detail_json: Mapped[str] = mapped_column(Text, default="{}", nullable=False)
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { apiJson } from "../lib/api";
-import type { DashboardRecord, DeviceHistoryRecord, DeviceRecord } from "../lib/types";
+import { activeMinutes, batteryMinutes, batteryStatus, validInterval } from "../lib/power";
+import type { DashboardRecord, DeviceHistoryRecord, DeviceRecord, PowerMode } from "../lib/types";
 
 export function DevicesPage({ onConnect, onOpenDisplay }: { onConnect: () => void; onOpenDisplay: (uid: string) => void }) {
   const [devices, setDevices] = useState<DeviceRecord[] | null>(null);
@@ -64,17 +65,25 @@ function DeviceCard({ device, dashboards, dashboardError, refreshing, onOpenDisp
   const [renameMessage, setRenameMessage] = useState("");
   const [renameError, setRenameError] = useState("");
   const [interval, setInterval] = useState<string | null>(null);
+  const [pluggedInterval, setPluggedInterval] = useState<string | null>(null);
+  const [draftMode, setDraftMode] = useState<PowerMode | null>(null);
   const [draftDashboard, setDraftDashboard] = useState<string | null>();
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [scheduleMessage, setScheduleMessage] = useState("");
   const [scheduleError, setScheduleError] = useState("");
   const route = `/api/devices/${encodeURIComponent(device.device_uid)}`;
   const minutes = Number(interval ?? device.refresh_interval_minutes);
+  const savedPlugged = device.plugged_interval_minutes ?? 10;
+  const plugged = Number(pluggedInterval ?? savedPlugged);
+  const mode = draftMode ?? device.power_mode ?? "auto";
 
   const savedDashboard = device.interlace_dashboard_id ?? null;
   const dashboard = draftDashboard === undefined ? savedDashboard : draftDashboard;
-  const intervalValid = Number.isInteger(minutes) && minutes >= 10 && minutes <= 3600;
-  const canSave = intervalValid && (minutes !== device.refresh_interval_minutes || dashboard !== savedDashboard)
+  const battery = batteryMinutes(minutes, Boolean(dashboard));
+  const intervalsValid = validInterval(minutes) && validInterval(plugged);
+  const changed = minutes !== device.refresh_interval_minutes || plugged !== savedPlugged
+    || mode !== (device.power_mode ?? "auto") || dashboard !== savedDashboard;
+  const canSave = intervalsValid && changed
     && (dashboard === null || dashboard === savedDashboard || dashboards?.some((item) => item.id === dashboard));
 
   function clearScheduleFeedback() {
@@ -91,10 +100,14 @@ function DeviceCard({ device, dashboards, dashboardError, refreshing, onOpenDisp
       onUpdate(await apiJson<DeviceRecord>(route, {
         method: "PUT", body: JSON.stringify({
           refresh_interval_minutes: minutes !== device.refresh_interval_minutes ? minutes : undefined,
+          plugged_interval_minutes: plugged !== savedPlugged ? plugged : undefined,
+          power_mode: mode !== (device.power_mode ?? "auto") ? mode : undefined,
           interlace_dashboard_id: dashboard !== savedDashboard ? dashboard : undefined,
         }),
       }));
       setInterval(null);
+      setPluggedInterval(null);
+      setDraftMode(null);
       setDraftDashboard(undefined);
       setScheduleMessage("Playback schedule saved.");
     } catch {
@@ -139,7 +152,8 @@ function DeviceCard({ device, dashboards, dashboardError, refreshing, onOpenDisp
       {!device.provisioned && <span className="status-badge status-warn">Setup needed</span>}
     </div>
     <dl className="mini-list">
-      <div><dt>Battery</dt><dd>{device.battery_percent == null ? "Unavailable" : `${Math.round(device.battery_percent)}%`}</dd></div>
+      <div><dt>Battery</dt><dd>{batteryStatus(device)}</dd></div>
+      <div><dt>Active interval</dt><dd>{activeMinutes(device)} min per screen</dd></div>
       <div><dt>Firmware</dt><dd>{device.firmware_version ?? "Unknown"}</dd></div>
       <div><dt>Last seen</dt><dd>{device.last_seen_at ? localDate(device.last_seen_at) : "Never"}</dd></div>
     </dl>
@@ -175,15 +189,35 @@ function DeviceCard({ device, dashboards, dashboardError, refreshing, onOpenDisp
         </label>
         {dashboardError && <p className="warning-text" role="alert">{dashboardError}</p>}
       </>}
-      <label>{dashboard ? "Cycle length (minutes)" : "Refresh interval (minutes)"}
+      <label>Refresh schedule
+        <select value={mode} disabled={savingSchedule}
+          onChange={(event) => { setDraftMode(event.target.value as PowerMode); clearScheduleFeedback(); }}>
+          <option value="auto">Automatic</option>
+          <option value="plugged">Always on</option>
+          <option value="battery">Battery</option>
+        </select>
+      </label>
+      <p className="muted-text">{mode === "auto"
+        ? "Automatic uses battery timing when power is unknown. If a charge-only cable goes undetected, choose Always on."
+        : mode === "plugged"
+          ? "Always on uses the plugged-in interval even on battery."
+          : "Battery uses the battery interval even when plugged in."}</p>
+      <label>Plugged in (minutes per screen)
+        <input type="number" required min={10} max={3600} step={1} disabled={savingSchedule}
+          value={pluggedInterval ?? savedPlugged}
+          onChange={(event) => { setPluggedInterval(event.target.value); clearScheduleFeedback(); }} />
+      </label>
+      <label>{dashboard ? "Battery (minutes per cycle)" : "Battery (minutes per screen)"}
         <input type="number" required min={10} max={3600} step={1} disabled={savingSchedule}
           value={interval ?? device.refresh_interval_minutes}
           onChange={(event) => { setInterval(event.target.value); clearScheduleFeedback(); }} />
       </label>
-      {dashboard && intervalValid && <p className="muted-text">
-        Each photo and dashboard stays on screen for {minutes / 2} minutes.
+      {dashboard && intervalsValid && <p className="muted-text">
+        A battery cycle includes a photo and a dashboard, {battery} minutes each.
+        The plugged-in schedule gives each screen {plugged} minutes.
       </p>}
-      {intervalValid && (dashboard ? minutes / 2 : minutes) < 15 && <p className="warning-text">Frequent updates use more battery.</p>}
+      {!intervalsValid && <p className="warning-text" role="alert">Use whole minutes from 10 to 3600 for both intervals.</p>}
+      {intervalsValid && (mode === "plugged" ? plugged : battery) < 15 && <p className="warning-text">Frequent updates use more battery.</p>}
       <div className="button-row">
         <button className="secondary-button" disabled={savingSchedule || saving || refreshing || !canSave}>
           {savingSchedule ? "Saving schedule…" : "Save schedule"}
@@ -200,7 +234,10 @@ function DeviceCard({ device, dashboards, dashboardError, refreshing, onOpenDisp
       {historyError && <p role="alert">{historyError}</p>}
       {history && !history.length && <p>No device events recorded.</p>}
       {history && history.length > 0 && <ul className="history-list">
-        {history.map((event, index) => <li key={index}>{statusLabel(event.status)} · {localDate(event.created_at)}</li>)}
+        {history.map((event, index) => <li key={index}>
+          {statusLabel(event.status)} · {localDate(event.created_at)}
+          {(event.battery_percent != null || event.power_label) && <div className="muted-text">{batteryStatus(event)}</div>}
+        </li>)}
       </ul>}
       <button className="secondary-button" disabled={loadingHistory} onClick={() => void loadHistory()}>Refresh activity</button>
     </details>

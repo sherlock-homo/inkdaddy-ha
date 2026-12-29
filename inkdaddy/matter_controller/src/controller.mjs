@@ -5,7 +5,10 @@ import { QrPairingCodeCodec, Status, StatusResponseError } from "@matter/main/ty
 import { mkdir } from "node:fs/promises";
 import { FrameBdxProtocol } from "./frame-bdx.mjs";
 import { encodeFrame, selectFrameEncoding } from "./frame-packing.mjs";
-import { FRAME_BYTES, FRAME_CACHE_REVISION, FRAME_ENDPOINT, FRAME_PACKING_REVISION, FrameCluster, FramePacking, frameStates, nodeUidPattern, playbackActions } from "./wire.mjs";
+import {
+  FRAME_BYTES, FRAME_CACHE_REVISION, FRAME_ENDPOINT, FRAME_PACKING_REVISION, FRAME_POWER_REVISION,
+  FrameCluster, FramePacking, frameStates, nodeUidPattern, playbackActions,
+} from "./wire.mjs";
 
 const MAX_RECEIPTS_PER_NODE = 32;
 const MAX_ACTIONS_PER_NODE = 1024;
@@ -69,7 +72,7 @@ export class InkDaddyController {
   }
 
   async close() {
-    for (const subscription of this.#subscriptions.values()) subscription.abort();
+    for (const subscription of this.#subscriptions.values()) subscription.controller.abort();
     await this.#bdx.close();
     await this.#node.close();
     await this.#writeTail;
@@ -262,7 +265,13 @@ export class InkDaddyController {
     if (packing !== FramePacking.Raw) Object.assign(fields, { packing, encodedLength: payload.length });
     // Staging is local. A revision 4 peer with matching artwork can send its
     // usual display receipt without starting BDX. Only a miss pulls the bytes.
-    if (cache && revision >= FRAME_CACHE_REVISION) Object.assign(fields, cache);
+    if (cache && revision >= FRAME_CACHE_REVISION) {
+      const { batteryIntervalSeconds, pluggedIntervalSeconds, ...legacyCache } = cache;
+      Object.assign(fields, legacyCache);
+      if (revision >= FRAME_POWER_REVISION && batteryIntervalSeconds != null && pluggedIntervalSeconds != null) {
+        Object.assign(fields, { batteryIntervalSeconds, pluggedIntervalSeconds });
+      }
+    }
     flight.offered = true;
     try {
       await this.#invoke(peer, FrameCluster, FRAME_ENDPOINT, "queueFrame", fields);
@@ -392,23 +401,29 @@ export class InkDaddyController {
     if (!record.device_uid) throw new ControllerError(409, "This Matter node has no verified inkDaddy device UID.");
     this.#ensureSubscription(peer, nodeId);
     await this.#writeTail;
-    return { actions: (record.actions ?? []).filter(({ event_number }) => BigInt(event_number) > after).slice(0, MAX_ACTIONS_PER_REPLY) };
+    const actions = (record.actions ?? []).filter(({ event_number }) => BigInt(event_number) > after).slice(0, MAX_ACTIONS_PER_REPLY);
+    const power_state = this.#subscriptions.get(nodeId)?.powerState;
+    return power_state === undefined ? { actions } : { actions, power_state };
   }
 
   #ensureSubscription(peer, nodeId) {
     if (this.#subscriptions.has(nodeId)) return;
-    const controller = new AbortController();
-    this.#subscriptions.set(nodeId, controller);
+    // The current power reading belongs to this live subscription. Don't
+    // restore potentially stale "plugged in" status from persistent storage.
+    const subscription = { controller: new AbortController() };
+    this.#subscriptions.set(nodeId, subscription);
     const done = () => {
-      if (this.#subscriptions.get(nodeId) !== controller) return;
+      if (this.#subscriptions.get(nodeId) !== subscription) return;
       this.#subscriptions.delete(nodeId);
       this.#frameCapabilities.delete(nodeId);
     };
     const cursor = BigInt(this.#record(nodeId).last_event_number ?? 0);
     const options = Subscribe({
+      attributes: [{ endpointId: FRAME_ENDPOINT, clusterId: FrameCluster.id, attributeId: 8 }],
       events: [
         { endpointId: FRAME_ENDPOINT, clusterId: FrameCluster.id, eventId: 0, isUrgent: true },
         { endpointId: FRAME_ENDPOINT, clusterId: FrameCluster.id, eventId: 1, isUrgent: true },
+        { endpointId: FRAME_ENDPOINT, clusterId: FrameCluster.id, eventId: 2, isUrgent: true },
       ],
       eventFilters: [{ eventMin: cursor < 0xffff_ffff_ffff_ffffn ? cursor + 1n : cursor }],
       fabricFilter: true,
@@ -420,25 +435,33 @@ export class InkDaddyController {
       ...options,
       sustain: true,
       bootstrapWithRead: false,
-      abort: controller.signal,
+      includeKnownVersions: false,
+      abort: subscription.controller.signal,
       closed: done,
-      updated: (result) => this.#recordEvents(peer, nodeId, result),
+      updated: (result) => this.#recordEvents(peer, nodeId, result, subscription),
     }).catch(done);
   }
 
-  async #recordEvents(peer, nodeId, result) {
+  async #recordEvents(peer, nodeId, result, subscription) {
     const record = this.#record(nodeId);
     if (!record.device_uid) return;
     const cursor = BigInt(record.last_event_number ?? 0);
     const received = new Map();
+    let currentPower;
     for await (const chunk of result) {
       for await (const report of chunk) {
-        if (report.kind !== "event-value" || report.path.endpointId !== FRAME_ENDPOINT ||
-            report.path.clusterId !== FrameCluster.id) continue;
+        if (report.path?.endpointId !== FRAME_ENDPOINT || report.path.clusterId !== FrameCluster.id) continue;
+        if (report.kind === "attr-value" && report.path.attributeId === 8 && validPower(report.value)) {
+          currentPower = report.value;
+        }
+        if (report.kind !== "event-value") continue;
         const number = BigInt(report.number);
         if (number > cursor) received.set(number, report);
       }
     }
+    // Initial reports can contain historical events in other chunks. The
+    // live attribute wins even when its value is zero (unknown).
+    if (currentPower !== undefined) subscription.powerState = currentPower;
     if (!received.size) return;
     const reports = [...received].sort(([left], [right]) => left < right ? -1 : 1);
     const previousActions = record.actions ?? [];
@@ -459,12 +482,19 @@ export class InkDaddyController {
         if (typeof transferId !== "string" || !/^[a-f0-9]{24}$/.test(transferId) || !isTerminal(state) ||
             !Number.isInteger(fabricIndex) || fabricIndex !== expectedFabric) continue;
         this.#recordTerminal(peer, nodeId, transferId, state, batteryPercent(value?.battery ?? value?.[2]));
+      } else if (path.eventId === 2 && currentPower === undefined) {
+        const power = value?.powerState ?? value?.[0];
+        if (validPower(power)) subscription.powerState = power;
       }
     }
     if (actions.length) record.actions = [...previousActions, ...actions].slice(-MAX_ACTIONS_PER_NODE);
     record.last_event_number = reports.at(-1)[0].toString();
     await this.#persist();
   }
+}
+
+function validPower(value) {
+  return Number.isInteger(value) && value >= 0 && value <= 5;
 }
 
 function pairingOptions(code) {

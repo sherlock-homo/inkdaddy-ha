@@ -106,14 +106,22 @@ function parseCache(header) {
   } catch {
     throw invalid;
   }
-  const { photo_key: key, roster, interval_seconds: intervalSeconds, next_in_seconds: nextInSeconds } = cache ?? {};
-  if (!Number.isInteger(intervalSeconds) || intervalSeconds < 300 || intervalSeconds > 216000 ||
+  const {
+    photo_key: key, roster, interval_seconds: intervalSeconds, next_in_seconds: nextInSeconds,
+    battery_interval_seconds: batteryIntervalSeconds, plugged_interval_seconds: pluggedIntervalSeconds,
+  } = cache ?? {};
+  const validInterval = value => Number.isInteger(value) && value >= 300 && value <= 216000;
+  if (!validInterval(intervalSeconds) ||
       !Number.isInteger(nextInSeconds) || nextInSeconds < 0 || nextInSeconds > intervalSeconds ||
       !Array.isArray(roster) || roster.length > MAX_ROSTER_KEYS || new Set(roster).size !== roster.length ||
       roster.some(k => typeof k !== "string" || !/^[0-9a-f]{16}$/.test(k) || k === "0000000000000000") ||
       (key != null && !roster.includes(key))) throw invalid;
   const fields = { intervalSeconds, nextInSeconds, roster: Buffer.from(roster.join(""), "hex") };
   if (key != null) fields.photoKey = Buffer.from(key, "hex");
+  if (batteryIntervalSeconds !== undefined || pluggedIntervalSeconds !== undefined) {
+    if (!validInterval(batteryIntervalSeconds) || !validInterval(pluggedIntervalSeconds)) throw invalid;
+    Object.assign(fields, { batteryIntervalSeconds, pluggedIntervalSeconds });
+  }
   return fields;
 }
 

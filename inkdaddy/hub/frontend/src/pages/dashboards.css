@@ -140,6 +140,8 @@
 .dd-color-controls, .dd-forecast-settings { display: grid; gap: 9px; min-width: 0; }
 .dd-color-controls { padding: 0 2px 13px; }
 .dd-color-controls label { display: grid; gap: 4px; color: var(--dd-ink); font-size: 12px; font-weight: 700; }
+.dd-color-controls .dd-dark-mode { display: flex; align-items: center; gap: 9px; min-height: 36px; font-size: 14px; cursor: pointer; }
+.dd-dark-mode input { width: 19px; height: 19px; min-height: 19px; margin: 0; padding: 0; accent-color: var(--dd-accent); }
 .dd-color-controls select { min-height: 42px; width: 100%; padding: 7px 9px; border: 1px solid #ded4ef; border-radius: 8px; background: #fff; }
 .dd-color-schemes { display: flex; flex-wrap: wrap; gap: 5px; }
 .dd-color-schemes button { min-height: 38px; padding: 5px 11px; border: 1px solid var(--dd-line); border-radius: 20px; background: #fff; color: var(--dd-ink); cursor: pointer; font-size: 12px; }
@@ -148,6 +150,10 @@
 .dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=forecast] { background: transparent; color: var(--dd-accent); }
 .dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=date] { background: color-mix(in srgb, var(--tile-primary) 7%, white); }
 .dd-canvas[data-photo=false] .dd-widget-symbol[data-kind=weather] { background: color-mix(in srgb, var(--tile-accent) 12%, white); }
+.dd-canvas[data-dark=true] { --dd-paper: #101016; --dd-ink: #fff; --dd-muted: #cbc9dd; --dd-line: #555367; --dd-accent: #c6b4ff; }
+.dd-canvas[data-dark=true] .dd-tile[data-filled=false] { border-color: #717087; background: transparent; }
+.dd-canvas[data-dark=true] .dd-widget-symbol[data-kind] { color: #bfceff; background: transparent; }
+.dd-canvas[data-dark=true] .dd-widget-symbol[data-kind=weather] { color: #ffdc84; }
 .dd-city-choice { font-size: 13px; color: var(--dd-ink); overflow-wrap: anywhere; }
 .dd-city-field { display: grid; gap: 4px; }
 .dd-city-search { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 5px; }

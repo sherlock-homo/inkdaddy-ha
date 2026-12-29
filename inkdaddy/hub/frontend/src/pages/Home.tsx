@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { EpaperPreview } from "../components/EpaperPreview";
 import { StatusBadge } from "../components/StatusBadge";
 import { apiJson, apiPath } from "../lib/api";
+import { activeMinutes, batteryStatus } from "../lib/power";
 import type { DeviceRecord, FrameSlot, Playback, PlaybackSource } from "../lib/types";
 import { PlaylistEditor } from "./PlaylistEditor";
 
@@ -157,9 +158,9 @@ export function Home({ onConnect, preferredUid, onDisplaySelected, playlistSourc
   const pending = playback?.pending;
   const pendingFailed = playback?.pending_status === "failed";
   const upcoming = playback?.upcoming ?? [];
-  let scheduleLabel = `Refreshes every ${display?.refresh_interval_minutes ?? 60} minutes`;
-  if (display?.interlace_dashboard_id) scheduleLabel = `Photo and dashboard alternate every ${display.refresh_interval_minutes / 2} minutes`;
-  if (playback?.paused) scheduleLabel = "Slideshow paused";
+  const scheduleLabel = playback?.paused ? "Slideshow paused" : !display ? "" :
+    display.interlace_dashboard_id ? `Photo and dashboard alternate every ${activeMinutes(display)} minutes` :
+    `Refreshes every ${activeMinutes(display)} minutes`;
   const controlsDisabled = busy || editingQueue || !playback || Boolean(playbackError);
 
   return (
@@ -270,7 +271,7 @@ export function Home({ onConnect, preferredUid, onDisplaySelected, playlistSourc
 
           <section className="display-details" aria-label="Display status">
             <span><StatusBadge tone={display.mesh_connected ? "good" : "warn"}>{display.mesh_connected ? "Thread online at last check" : "No recent Thread connection"}</StatusBadge></span>
-            <span><strong>Battery</strong> {display.battery_percent == null ? "Unavailable" : `${Math.round(display.battery_percent)}%`}</span>
+            <span><strong>Battery</strong> {batteryStatus(display)}</span>
             <span><strong>Last seen</strong> {display.last_seen_at ? formatDate(display.last_seen_at) : "Never"}</span>
           </section>
         </>

@@ -137,6 +137,7 @@ def test_offline_rotation_tracks_only_current_photo_inputs_and_schedule(catalog)
     assert dashboard.source_type == "dashboard"
     assert playback.offline_rotation(db, device, dashboard, later) == {
         "roster": [first_key, second_key], "interval_seconds": 1800, "next_in_seconds": 1800,
+        "battery_interval_seconds": 1800, "plugged_interval_seconds": 600,
     }
     # A frozen offer from before the edit cannot be tagged with the replacement key.
     photo.checksum = "changed"
@@ -151,6 +152,7 @@ def test_offline_rotation_tracks_only_current_photo_inputs_and_schedule(catalog)
     device.overlay_dashboard_id = "sample"
     assert playback.offline_rotation(db, device, slot, later) == {
         "interval_seconds": 1800, "next_in_seconds": 0, "roster": [],
+        "battery_interval_seconds": 1800, "plugged_interval_seconds": 600,
     }
 
 
@@ -1318,7 +1320,7 @@ def test_unreadable_alternating_photo_uses_configured_dashboard(catalog):
     assert {slot["source_id"] for slot in playback_status(db, device, NOW)["upcoming"]} == {"chosen"}
 
 
-@pytest.mark.parametrize("version", [1, 2, 3])
+@pytest.mark.parametrize("version", [1, 2, 3, 4])
 def test_historical_dashboard_snapshot_repairs_the_original_matter_offer(catalog, monkeypatch, version):
     db, device, _photo = catalog
     paint = playback.render_dashboard
@@ -1327,7 +1329,7 @@ def test_historical_dashboard_snapshot_repairs_the_original_matter_offer(catalog
         offered = prepare_matter_frame(db, device.device_uid, now=NOW)
     slot = db.get(PlaybackSlot, (device.id, playback.epoch_second(offered.scheduled_at)))
     snapshot = json.loads(slot.dashboard_render_json)
-    assert snapshot.pop("art_version") == 4
+    assert snapshot.pop("art_version") == 5
     if version >= 2:
         snapshot["art_version"] = version
     slot.dashboard_render_json = json.dumps(snapshot)
@@ -1336,3 +1338,79 @@ def test_historical_dashboard_snapshot_repairs_the_original_matter_offer(catalog
     Path(frame.path).unlink()
     assert prepare_matter_frame(db, device.device_uid, now=NOW, repair_cache=True) == offered
     assert Path(frame.path).read_bytes() == offered.payload
+
+
+def test_power_transitions_preserve_interlace_pause_and_offline_cadence(catalog):
+    db, device, photo = catalog
+    start = NOW.replace(minute=0)
+    device.interlace_dashboard_id = "sample"
+    update_playlist(db, device, [{"type": "photo", "id": str(photo.id)}], start)
+    first = prepare_matter_frame(db, device.device_uid, now=start)
+    assert first.source_type == "photo"
+    assert playback.slot_interval_seconds(device) == 1800
+    later = start + timedelta(minutes=23)
+    playback.record_power_state(db, device, 2, later)
+    assert playback.slot_interval_seconds(device) == 600
+    assert prepare_matter_frame(db, device.device_uid, now=later).transfer_id == first.transfer_id
+    slot = refresh_playback_slots(db, device, now=later, upcoming=False)
+    settings = playback.offline_rotation(db, device, slot, later)
+    assert settings["battery_interval_seconds"] == 1800
+    assert settings["plugged_interval_seconds"] == settings["interval_seconds"] == 600
+    assert settings["next_in_seconds"] == 420
+    playback.record_power_state(db, device, 3, later + timedelta(minutes=1))
+    due = start + timedelta(minutes=30)
+    assert refresh_playback_slots(db, device, now=due).source_type == "dashboard"
+    apply_playback_action(db, device, "pause", due)
+    playback.record_power_state(db, device, 1, due + timedelta(minutes=32))
+    slot = refresh_playback_slots(db, device, now=due + timedelta(minutes=48))
+    assert slot.source_type == "dashboard"
+    assert playback.offline_rotation(db, device, slot, due + timedelta(minutes=48))["next_in_seconds"] == 0
+    assert playback.slot_interval_seconds(device) == 1800
+
+
+def test_plugged_schedule_override_never_invents_charging(catalog):
+    db, device, _ = catalog
+    uid = device.device_uid
+    data = devices_api.update_device(uid, {"power_mode": "plugged", "plugged_interval_minutes": 17}, db)
+    assert data["power_label"] == "" and data["active_interval_seconds"] == 1020
+    assert data["refresh_interval_minutes"] == 60
+    slot = refresh_playback_slots(db, device, now=NOW, upcoming=False)
+    assert "plugged_interval_seconds" not in playback.offline_rotation(db, device, slot, NOW)
+    db.expire_all()
+    assert devices_api.device_config(uid, db)["plugged_interval_minutes"] == 17
+    playback.record_power_state(db, device, 3, NOW)
+    db.commit()
+    data = devices_api.update_device(uid, {"power_mode": "battery", "refresh_interval_minutes": 42}, db)
+    assert data["power_label"] == "Charging" and data["active_interval_seconds"] == 2520
+    data = devices_api.update_device(uid, {"power_mode": "auto"}, db)
+    assert data["active_interval_seconds"] == 1020
+
+
+@pytest.mark.parametrize("bad", [True, None, 0, 9, 10.5, "60", 3601])
+def test_invalid_external_intervals_rejected(catalog, bad):
+    db, device, _ = catalog
+    for payload in ({"plugged_interval_minutes": bad}, {"power_mode": bad}):
+        with pytest.raises(HTTPException) as error:
+            devices_api.update_device(device.device_uid, payload, db)
+        assert error.value.status_code == 422
+        db.rollback()
+
+
+def test_power_rerenders_acknowledged_dashboard_and_preserves_pending_offer(catalog):
+    db, device, _ = catalog
+    device.battery_percent = 59
+    first = prepare_matter_frame(db, device.device_uid, now=NOW)
+    playback.record_power_state(db, device, 2, NOW)
+    assert prepare_matter_frame(db, device.device_uid, now=NOW).transfer_id == first.transfer_id
+    assert record_matter_frame_receipt(
+        db, device.device_uid, transfer_id=first.transfer_id, frame_id=first.frame_id, result="ok", now=NOW,
+    )
+    db.commit()
+    playback.record_power_state(db, device, 3, NOW)
+    second = prepare_matter_frame(db, device.device_uid, now=NOW)
+    assert second.transfer_id != first.transfer_id and second.frame_id != first.frame_id
+    for state, label in [(0, ""), (1, ""), (2, "Plugged in"), (3, "Charging"), (4, "Plugged in · Not charging"),
+                         (5, "Charging (est.)")]:
+        device.power_state = state
+        battery = resolve_widget_text(db, dashboard_config(None), NOW, device, observed_at=NOW)[2]
+        assert (battery.value, battery.detail) == ("59%", label)

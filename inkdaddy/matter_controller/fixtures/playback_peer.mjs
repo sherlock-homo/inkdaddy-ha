@@ -19,13 +19,17 @@ const revision = Number(process.argv[3] ?? 2);
 const token = randomBytes(24).toString("hex");
 const send = (data) => stdout.write(`INKDADDY_E2E ${JSON.stringify(data)}\n`);
 assert(storagePath, "Provide an isolated matter.js store.");
-assert([2, 3, 4].includes(revision), "Provide a supported frame cluster revision.");
+assert([2, 3, 4, 5].includes(revision), "Provide a supported frame cluster revision.");
 Logger.defaultLogLevel = LogLevel.ERROR;
 Environment.default.vars.set("storage.path", storagePath);
 Environment.default.vars.set("mdns.networkinterface", process.platform === "darwin" ? "lo0" : "lo");
 
 // The controller must discover the revision advertised by this actual Matter endpoint.
 const peerSchema = FrameCluster.schema.clone();
+if (revision < 5) {
+  const power = [peerSchema.attributes(8), peerSchema.events(2)];
+  peerSchema.children = peerSchema.children.filter(child => !power.includes(child));
+}
 const revisionAttribute = peerSchema.attributes(0xfffd);
 revisionAttribute.default = revision;
 revisionAttribute.conformance = "M";
@@ -81,6 +85,7 @@ let http;
 let offer;
 let acceptanceCount = 0;
 let receiptReads = 0;
+let schedule;
 const resident = new Map();
 class PlaybackPeer extends ClusterBehavior.for(PeerCluster) {
   queueFrame({ transferId, length, sha256, packing, encodedLength, ...cache }) {
@@ -93,6 +98,18 @@ class PlaybackPeer extends ClusterBehavior.for(PeerCluster) {
     } else {
       assert(cache.intervalSeconds >= 300 && cache.intervalSeconds <= 216000);
       assert(cache.nextInSeconds >= 0 && cache.nextInSeconds <= cache.intervalSeconds);
+      if (revision < 5) {
+        assert.equal(cache.batteryIntervalSeconds, undefined);
+        assert.equal(cache.pluggedIntervalSeconds, undefined);
+      } else if (cache.batteryIntervalSeconds != null || cache.pluggedIntervalSeconds != null) {
+        for (const interval of [cache.batteryIntervalSeconds, cache.pluggedIntervalSeconds]) {
+          assert(Number.isInteger(interval) && interval >= 300 && interval <= 216000);
+        }
+      }
+      schedule = {
+        interval_seconds: cache.intervalSeconds, next_in_seconds: cache.nextInSeconds,
+        battery_interval_seconds: cache.batteryIntervalSeconds, plugged_interval_seconds: cache.pluggedIntervalSeconds,
+      };
       const keys = new Set(Buffer.from(cache.roster).toString("hex").match(/.{16}/g));
       assert(keys.size <= 32 && (!key || keys.has(key)));
       for (const candidate of resident.keys()) if (!keys.has(candidate)) resident.delete(candidate);
@@ -162,7 +179,7 @@ try {
     powerSource: { batPercentRemaining: 40 },
   });
   const panel = new Endpoint(OnOffPlugInUnitDevice.with(PlaybackPeer), {
-    id: "display", number: FRAME_ENDPOINT, [PlaybackPeer.id]: { nodeUid: uid },
+    id: "display", number: FRAME_ENDPOINT, [PlaybackPeer.id]: { nodeUid: uid, ...(revision >= 5 ? { powerState: 1 } : {}) },
   });
   await display.add(panel);
   const playbackSwitch = new Endpoint(OnOffPlugInUnitDevice, {
@@ -194,6 +211,16 @@ try {
           await peer.events.playbackRequested.emit({ action: 0 }, peer.context);
         });
         send({ ok: true });
+      } else if (request.action === "emit_power") {
+        assert(revision >= 5);
+        await panel.act(async (agent) => {
+          const peer = agent.get(PlaybackPeer);
+          peer.state.powerState = request.power_state;
+          await peer.events.powerChanged.emit({ powerState: request.power_state }, peer.context);
+        });
+        send({ ok: true });
+      } else if (request.action === "schedule") {
+        send(schedule ?? {});
       } else if (request.action === "counts") {
         send({ acceptance_count: acceptanceCount, receipt_reads: receiptReads });
       } else if (request.action === "playback_state") {

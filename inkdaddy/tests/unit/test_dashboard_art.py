@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import date, timedelta
+from struct import iter_unpack
 
 from inkdaddy_hub.services.dashboard_art import _battery_tile, _weather_tile, render_forecast_tile
 from inkdaddy_hub.services.dashboard_content import ForecastText, PhotoOverlay, WidgetText, render_dashboard
@@ -252,3 +253,81 @@ def test_v4_weather_symbols_are_distinct_in_both_sizes_and_packed_without_requan
     channels = iter(art.tobytes())
     colors = zip(channels, channels, channels)
     assert raw == bytes((ink[a] << 4) | ink[b] for a, b in zip(colors, colors))
+
+
+def test_dark_mode_preserves_accent_inks_light_layout_and_historical_offers():
+    cfg, values = _overview()
+    values[0] = WidgetText("Weather", "Clear night", "37 °F")
+    light = render_dashboard(cfg, values)
+    cfg["theme"]["dark_mode"] = False
+    assert render_dashboard(cfg, values).tobytes() == light.tobytes()
+    cfg["theme"]["dark_mode"] = True
+    dark = render_dashboard(cfg, values)
+    assert render_dashboard(cfg, values, art_version=4).tobytes() == light.tobytes()
+    assert {ink for _, ink in dark.getcolors()} <= set(WAVESHARE_7COLOR_6.colors)
+    # Keep gold, warning red and every glyph. Lighten the dark blue ink.
+    colors = set(zip(iter_unpack("BBB", light.tobytes()), iter_unpack("BBB", dark.tobytes())))
+    assert colors == {
+        (BLACK, WHITE), (WHITE, BLACK), (YELLOW, YELLOW), (RED, RED),
+        (BLUE, BLUE), (BLUE, WHITE),
+    }
+    assert dark.crop((0, 252, 800, 291)).getcolors() == [(800 * 39, BLACK)]
+    assert raw_frame_from_image(dark, dither=True) == raw_frame_from_image(dark)
+
+
+def test_dark_mode_leaves_the_photo_and_overlay_unchanged():
+    _, values = _overview()
+    cfg = {"widgets": [{"x": 0, "y": 1, "w": 4, "forecast": True}]}
+    base = Image.new("RGB", (800, 480), (97, 69, 148))
+    light = PhotoOverlay(cfg, [values[1]])
+    dark = PhotoOverlay({**cfg, "theme": {"dark_mode": True}}, [values[1]])
+    assert dark.snapshot == light.snapshot
+    assert dark.render(base).tobytes() == light.render(base).tobytes()
+
+
+def test_external_power_is_distinct_from_charge_in_overview_and_custom_tiles():
+    cfg, values = _overview()
+    for dark in (False, True):
+        cfg["theme"]["dark_mode"] = dark
+        ink = WHITE if dark else BLACK
+        labels = set()
+        for detail in ("", "Plugged in", "Charging", "Plugged in · Not charging", "Plugged in · Full"):
+            values[2] = WidgetText("Battery", "59%", detail)
+            art = render_dashboard(cfg, values)
+            assert (art.getpixel((688, 51)) == ink) == bool(detail)
+            labels.add(art.crop((500, 61, 756, 90)).tobytes())
+            tile = render_dashboard(
+                {"widgets": [cfg["widgets"][2]], "theme": {"dark_mode": dark}},
+                [values[2]],
+            )
+            if detail:
+                assert tile.getpixel((673, 52)) == ink
+                assert len(tile.crop((603, 196, 800, 236)).getcolors()) >= 2
+                assert tile.getpixel((799, 236)) == (BLACK if dark else WHITE)
+        assert len(labels) == 5
+
+    # The existing colored presets have a large gauge on a black tile in light mode.
+    # Keep that styling when a power status is available, including a missing ADC reading.
+    for width in (1, 2):
+        custom = {"widgets": [{**cfg["widgets"][2], "x": 0, "w": width}],
+                  "theme": {"primary": "red"}}
+        for level in ("Unavailable", "59%"):
+            status = WidgetText("Battery", level, "Plugged in")
+            tile = render_dashboard(custom, [status])
+            assert tile.getpixel((0, 0)) == BLACK
+            assert len(tile.crop((0, 208, width * 200 - 3, 237)).getcolors()) >= 2
+
+
+def test_v5_short_weeks_are_centered_and_old_partial_weeks_replay_left_aligned():
+    cfg, values = _overview()
+    for length in range(1, 8):
+        forecast = replace(values[1], days=values[1].days[:length])
+        art = render_dashboard(cfg, [values[0], forecast, *values[2:]])
+        week = art.crop((0, 294, 800, 466))
+        x0, _, x1, _ = ImageChops.difference(week, Image.new("RGB", week.size, WHITE)).getbbox()
+        assert abs((x1 + x0) / 2 - 400) < 6
+        assert week.tobytes() == render_forecast_tile(
+            (800, 237), forecast, edition=5
+        ).crop((0, 51, 800, 223)).tobytes()
+    old = render_forecast_tile((800, 237), replace(values[1], days=values[1].days[:1]), edition=4)
+    assert old.crop((200, 53, 800, 237)).getcolors() == [(600 * 184, WHITE)]

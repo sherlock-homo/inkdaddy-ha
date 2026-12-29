@@ -28,6 +28,7 @@ from .dashboard_calendar import calendar_id, calendar_scope, upcoming_agenda
 from .dashboard_sensors import UNAVAILABLE_STATES, battery_level, dashboard_eligible, entity_attributes, report_is_recent
 from .dashboard_forecast import ForecastDay, forecast_days, forecast_place
 from .photo_metadata import CaptureDetails, capture_details, photo_age
+from .power import power_label
 from .rendering import _font
 
 SITE_SETTING = "home_assistant.site"
@@ -194,6 +195,8 @@ def editable_dashboard_yaml(source: str, *, restore_starter_date: bool = True) -
         theme = config["theme"]
         cleaned = {k: v for k, v in theme.items() if k not in ("primary", "accent")
                    or isinstance(v, str) and v in PANEL_COLOR_NAMES} if isinstance(theme, dict) else {}
+        if not isinstance(cleaned.get("dark_mode"), bool):
+            cleaned.pop("dark_mode", None)
         if theme != cleaned:
             config["theme"] = cleaned
             source = json.dumps(config, indent=2, ensure_ascii=False)
@@ -420,6 +423,7 @@ def resolve_widget_text(
                 WidgetText(
                     label or "Display battery",
                     f"{sample:.0f}%" if sample is not None else "Unavailable",
+                    power_label(device.power_state) if device and render_version == "current" else
                     "Last reported" if sample is not None and supports_overlay_widgets and render_version != "current" else "",
                 )
             )
@@ -479,10 +483,10 @@ def _entity_widget_text(
     return WidgetText(label or entity.name or entity.entity_id, value, detail)
 
 
-def render_dashboard(config: dict[str, Any], widgets: list[WidgetText], *, art_version: int = 4) -> Image.Image:
+def render_dashboard(config: dict[str, Any], widgets: list[WidgetText], *, art_version: int = 5) -> Image.Image:
     from .dashboard_art import render_modern_dashboard
 
-    if art_version not in (1, 2, 3, 4):
+    if art_version not in (1, 2, 3, 4, 5):
         raise ValueError("Unsupported dashboard art version.")
     return render_modern_dashboard(config, widgets, legacy=art_version == 1, paper=art_version >= 3,
                                    edition=art_version)

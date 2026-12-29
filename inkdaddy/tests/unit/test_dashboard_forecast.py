@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from inkdaddy_hub.api import dashboards
 from inkdaddy_hub.database import Base
+from inkdaddy_hub.models import ForecastCache
 from inkdaddy_hub.services import dashboard_forecast as forecast
 from inkdaddy_hub.services.dashboard import DashboardValidationError, validate_dashboard_config
 from inkdaddy_hub.services.dashboard_content import ForecastText, PhotoOverlay, resolve_widget_text
@@ -237,3 +238,113 @@ def test_seven_real_dates_when_model_is_already_on_tomorrow(tmp_path, monkeypatc
         result = forecast.forecast_days(db, place, NOW, NOW)
         assert len(result) == 7
         assert result[0].date == "2026-11-25" and result[-1].date == "2026-12-01"
+
+
+def test_exact_seven_day_feed_survives_a_missed_midnight_refresh(tmp_path, monkeypatch):
+    engine = create_engine("sqlite:///" + str(tmp_path / "forecast.sqlite"))
+    Base.metadata.create_all(engine)
+    place = forecast.forecast_place(SOURCE)
+    daily = response()
+    daily["dataseries"] = daily["dataseries"][:7]  # normal provider, no extra date
+    calls = []
+
+    def provider(host, path, params):
+        calls.append(params["product"])
+        if len(calls) in (2, 3):
+            raise OSError("Outage")
+        return daily
+
+    monkeypatch.setattr(forecast, "_read_provider", provider)
+    forecast.refresh_forecast_cache(engine, [place], NOW)
+    after_midnight = NOW + timedelta(minutes=21)
+    with Session(engine) as db:
+        original = forecast.forecast_days(db, place, NOW, NOW)
+        assert len(original) == 7
+        # A slot prepared ahead of time, then an actual network outage.
+        assert forecast.forecast_days(db, place, after_midnight, NOW) == original[1:]
+        forecast.refresh_forecast_cache(engine, [place], after_midnight)
+        assert forecast.forecast_days(db, place, after_midnight, after_midnight) == original[1:]
+        assert not forecast.forecast_days(db, place, after_midnight, NOW + timedelta(hours=25))
+        daily["dataseries"] = response()["dataseries"][1:8]
+        retry = after_midnight + timedelta(minutes=10)
+        forecast.refresh_forecast_cache(engine, [place], retry)
+        recovered = forecast.forecast_days(db, place, retry, retry)
+        assert recovered[:-1] == original[1:] and recovered[-1].date == "2026-12-01"
+    assert calls == ["civillight", "civil", "civillight", "civillight"]
+
+
+def test_partial_forecasts_preserve_real_dates_and_original_expiry(tmp_path, monkeypatch):
+    engine = create_engine("sqlite:///" + str(tmp_path / "forecast.sqlite"))
+    Base.metadata.create_all(engine)
+    place = forecast.forecast_place(SOURCE)
+    daily = response()
+    daily["dataseries"] = daily["dataseries"][:7]
+    daily["dataseries"][2]["date"] = 20261131  # impossible date
+    monkeypatch.setattr(forecast, "_read_provider", lambda *args: daily)
+    forecast.refresh_forecast_cache(engine, [place], NOW)
+    with Session(engine) as db:
+        days = forecast.forecast_days(db, place, NOW, NOW)
+        assert [d.date for d in days] == ["2026-11-24", "2026-11-25", "2026-11-27",
+                                          "2026-11-28", "2026-11-29", "2026-11-30"]
+        assert days[2].condition == "sunny"
+        daily["dataseries"][2]["date"] = 20261126
+        daily["dataseries"][3]["temp2m"]["max"] = None
+        retry = NOW + timedelta(minutes=10)
+        forecast.refresh_forecast_cache(engine, [place], retry)
+        merged = forecast.forecast_days(db, place, retry, retry)
+        assert len(merged) == 7 and merged[3] == days[2]
+        assert db.get(ForecastCache, place.key).fetched_at == NOW.replace(tzinfo=None)
+        assert not forecast.forecast_days(db, place, retry, NOW + timedelta(hours=24, minutes=1))
+
+
+def test_three_hour_series_recovers_entirely_malformed_daily_product(monkeypatch):
+    place = forecast.forecast_place(SOURCE)
+    feed = {"product": "civil", "init": "2026112418", "dataseries": [
+        {"timepoint": hour, "temp2m": 10, "weather": "clearday"} for hour in range(3, 193, 3)
+    ]}
+
+    def provider(host, path, params):
+        if params["product"] == "civillight":
+            return {"product": "civillight", "dataseries": None}
+        return feed
+
+    monkeypatch.setattr(forecast, "_read_provider", provider)
+    days = forecast._forecast_rows(place, NOW)
+    assert len(days) == 7
+    assert days[0] == {"date": "2026-11-25", "high": 50, "low": 50, "condition": "sunny"}
+    assert days[-1]["date"] == "2026-12-01"
+
+
+def test_evening_prefetch_survives_later_loss_of_three_hour_product(tmp_path, monkeypatch):
+    engine = create_engine("sqlite:///" + str(tmp_path / "forecast.sqlite"))
+    Base.metadata.create_all(engine)
+    place = forecast.forecast_place(SOURCE)
+    daily = response()
+    daily["dataseries"] = daily["dataseries"][:7]
+    feed = {"product": "civil", "init": "2026112418", "dataseries": [
+        {"timepoint": hour, "temp2m": 10, "weather": "clearday"} for hour in range(3, 193, 3)
+    ]}
+    early = NOW - timedelta(hours=6)
+
+    def provider(host, path, params):
+        return daily if params["product"] == "civillight" else feed
+
+    monkeypatch.setattr(forecast, "_read_provider", provider)
+    forecast.refresh_forecast_cache(engine, [place], early)
+    feed.clear()
+    forecast.refresh_forecast_cache(engine, [place], NOW)
+    with Session(engine) as db:
+        days = forecast.forecast_days(db, place, NOW + timedelta(hours=1), NOW)
+        assert len(days) == 7 and days[-1].date == "2026-12-01"
+
+
+@pytest.mark.parametrize("broken", ["{", "{}", '["junk",{}]', "null"])
+def test_bad_cache_does_not_break_dashboard(tmp_path, broken):
+    engine = create_engine("sqlite:///" + str(tmp_path / "forecast.sqlite"))
+    Base.metadata.create_all(engine)
+    place = forecast.forecast_place(SOURCE)
+    with Session(engine) as db:
+        stamp = NOW.replace(tzinfo=None)
+        db.add(ForecastCache(key=place.key, fetched_at=stamp, retry_at=stamp, days_json=broken))
+        db.commit()
+        assert forecast.forecast_days(db, place, NOW, NOW) == ()

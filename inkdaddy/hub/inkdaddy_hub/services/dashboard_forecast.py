@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from http.client import HTTPException, HTTPSConnection
 from threading import Lock
-from typing import Any
+from typing import Any, TypeGuard
 from urllib.parse import urlencode
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -23,7 +23,7 @@ _RETRY = timedelta(minutes=10)
 _CACHE_LIMIT = 64
 _MAX_RESPONSE = 64 * 1024
 _refresh_lock = Lock()
-_FETCH_ERRORS = (OSError, HTTPException, ValueError, RecursionError)
+_FETCH_ERRORS = (OSError, HTTPException, ValueError, RecursionError, OverflowError)
 _CONDITIONS = {
     "clear": "sunny", "pcloudy": "partlycloudy", "mcloudy": "cloudy", "cloudy": "cloudy",
     "humid": "fog", "fog": "fog", "windy": "windy", "lightrain": "rainy", "oshower": "rainy",
@@ -53,13 +53,17 @@ class ForecastPlace:
         return f"7timer:{self.latitude:.3f},{self.longitude:.3f},{self.timezone},{self.unit}"
 
 
+def _number_in_range(value: object, low: float, high: float) -> TypeGuard[float]:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and low <= value <= high
+
+
 def forecast_place(source: dict[str, Any]) -> ForecastPlace:
     name = source.get("location")
     if not isinstance(name, str) or not name.strip() or len(name) > 100 or not name.isprintable():
         raise ValueError("Choose a forecast city.")
     for field, limit in (("latitude", 90), ("longitude", 180)):
         value = source.get(field)
-        if type(value) not in (float, int) or not -limit <= value <= limit:
+        if not _number_in_range(value, -limit, limit):
             raise ValueError("Choose a forecast city with valid coordinates.")
     zone = source.get("timezone")
     if not isinstance(zone, str) or not 0 < len(zone) <= 80:
@@ -147,8 +151,8 @@ def _boundary_days(place: ForecastPlace, wanted: set[date]) -> list[ForecastDay]
         if not isinstance(row, dict):
             continue
         hour, temp, code = row.get("timepoint"), row.get("temp2m"), row.get("weather")
-        if (type(hour) is not int or not 0 < hour <= 192 or hour % 3 or type(temp) not in (int, float)
-                or not -90 <= temp <= 65 or not isinstance(code, str)):
+        if (type(hour) is not int or not 0 < hour <= 192 or hour % 3
+                or not _number_in_range(temp, -90, 65) or not isinstance(code, str)):
             continue
         local = (issued + timedelta(hours=hour)).astimezone(zone)
         condition = _CONDITIONS.get(code.removesuffix("night").removesuffix("day"))
@@ -177,7 +181,13 @@ def _forecast_rows(place: ForecastPlace, now: datetime) -> list[dict[str, Any]]:
     requested = {today + timedelta(days=i) for i in range(7)}
     tomorrow_week_end = today + timedelta(days=7)
     rows: dict[date, ForecastDay] = {}
-    for row in _forecast_feed(place, "civillight")["dataseries"][:9]:
+    try:
+        daily = _forecast_feed(place, "civillight")["dataseries"]
+    except (ValueError, RecursionError):
+        # A malformed daily product needn't cost us the independent three-hour
+        # series. On a network outage, let the normal retry timer handle it.
+        daily = []
+    for row in daily[:9]:
         if not isinstance(row, dict):
             continue
         stamp, temps, code = row.get("date"), row.get("temp2m"), row.get("weather")
@@ -185,21 +195,57 @@ def _forecast_rows(place: ForecastPlace, now: datetime) -> list[dict[str, Any]]:
             continue
         high, low = temps.get("max"), temps.get("min")
         condition = _CONDITIONS.get(code)
-        if not condition or any(type(t) not in (int, float) or not -90 <= t <= 65 for t in (low, high)) or high < low:
+        if (not condition or not _number_in_range(low, -90, 65)
+                or not _number_in_range(high, low, 65)):
             continue
-        day = datetime.strptime(str(stamp), "%Y%m%d").date()
+        try:
+            day = datetime.strptime(str(stamp), "%Y%m%d").date()
+        except ValueError:
+            continue
         if today <= day <= tomorrow_week_end:
             rows[day] = ForecastDay(day.isoformat(), _temperature(high, place.unit),
                                     _temperature(low, place.unit), condition)
     missing = (requested | {tomorrow_week_end}) - rows.keys()
-    if rows and (requested - rows.keys() or (missing and local_now.hour >= 20)):
+    # Give more than one three-hour refresh a chance to cover tomorrow's
+    # last column before a dashboard slot crosses local midnight.
+    if requested - rows.keys() or (missing and local_now.hour >= 16):
         try:
             rows.update((date.fromisoformat(day.date), day) for day in _boundary_days(place, missing))
         except _FETCH_ERRORS:
-            pass  # A complete daily feed is usable while its companion is down.
-    if not (requested.issubset(rows) or {day + timedelta(days=1) for day in requested}.issubset(rows)):
-        raise ValueError("Incomplete seven-day forecast.")
+            pass  # Keep every usable daily forecast while its companion is down.
+    if not rows:
+        raise ValueError("No usable forecast dates.")
     return [asdict(rows[day]) for day in sorted(rows)]
+
+
+def _cached_days(row: ForecastCache, utc: datetime) -> dict[str, ForecastDay]:
+    if not row.fetched_at or not row.days_json or not -timedelta(minutes=1) <= utc - row.fetched_at <= _MAX_AGE:
+        return {}
+    try:
+        records = json.loads(row.days_json)
+    except (ValueError, RecursionError):
+        return {}
+    if not isinstance(records, list):
+        return {}
+    days = {}
+    for item in records[:8]:
+        if not isinstance(item, dict):
+            continue
+        stamp, high, low, condition = (item.get(k) for k in ("date", "high", "low", "condition"))
+        if (isinstance(stamp, str) and type(high) is int and type(low) is int
+                and -130 <= low <= high <= 149 and isinstance(condition, str)
+                and condition in _CONDITIONS.values()):
+            days[stamp] = ForecastDay(stamp, high, low, condition)
+    return days
+
+
+def _week(days: dict[str, ForecastDay], start: date) -> tuple[ForecastDay, ...]:
+    # Some model runs already start tomorrow evening local time. Keep their
+    # real dates, including after a missing date or a failed midnight refresh.
+    if days and min(days) == (start + timedelta(days=1)).isoformat():
+        start += timedelta(days=1)
+    dates = ((start + timedelta(days=i)).isoformat() for i in range(7))
+    return tuple(days[stamp] for stamp in dates if stamp in days)
 
 
 def _refresh_place(engine: Engine, place: ForecastPlace, now: datetime) -> None:
@@ -230,11 +276,26 @@ def _refresh_place(engine: Engine, place: ForecastPlace, now: datetime) -> None:
     with _refresh_lock, Session(engine) as db:
         row = db.get(ForecastCache, place.key)
         if row and row.retry_at == utc + _RETRY:
-            row.fetched_at = utc
-            midnight = datetime.combine(now.astimezone(ZoneInfo(place.timezone)).date() + timedelta(days=1),
-                                        datetime.min.time(), tzinfo=ZoneInfo(place.timezone))
-            row.retry_at = min(utc + _REFRESH, midnight.astimezone(timezone.utc).replace(tzinfo=None))
-            row.days_json = json.dumps(days, separators=(",", ":"))
+            zone = ZoneInfo(place.timezone)
+            today = now.astimezone(zone).date()
+            midnight = datetime.combine(today + timedelta(days=1), datetime.min.time(), tzinfo=zone)
+            fresh = {day["date"]: ForecastDay(**day) for day in days}
+            complete = len(_week(fresh, today)) == 7
+            # Only fill gaps from a still-valid cache. Never extend its age
+            # through repeated partial responses or allow yesterday back in.
+            # Retain a previously prefetched eighth day if the evening's
+            # follow-up returned only seven, unless it would expire too soon.
+            if not complete or (row.fetched_at and utc - row.fetched_at < _MAX_AGE - _REFRESH):
+                previous = _cached_days(row, utc)
+                for i in range(8):
+                    stamp = (today + timedelta(days=i)).isoformat()
+                    if stamp in previous:
+                        fresh.setdefault(stamp, previous[stamp])
+            if len(fresh) == len(days):
+                row.fetched_at = utc
+            interval = _REFRESH if complete else _RETRY
+            row.retry_at = min(utc + interval, midnight.astimezone(timezone.utc).replace(tzinfo=None))
+            row.days_json = json.dumps([asdict(fresh[k]) for k in sorted(fresh)], separators=(",", ":"))
             db.commit()
 
 
@@ -249,17 +310,6 @@ def refresh_forecast_cache(engine: Engine, places: Iterable[ForecastPlace], now:
 
 def forecast_days(db: Session, place: ForecastPlace, when: datetime, observed_at: datetime) -> tuple[ForecastDay, ...]:
     row = db.get(ForecastCache, place.key, populate_existing=True)
-    if not row or not row.fetched_at or not row.days_json:
-        return ()
     utc = observed_at.astimezone(timezone.utc).replace(tzinfo=None)
-    if not -timedelta(minutes=1) <= utc - row.fetched_at <= _MAX_AGE:
-        return ()
     start = when.astimezone(ZoneInfo(place.timezone)).date()
-    # Require the seven requested local dates in order; never relabel a missing day.
-    by_date = {day["date"]: day for day in json.loads(row.days_json)}
-    # Some model runs already start tomorrow evening local time. Use their seven
-    # actual dates only when the first date is exactly one day ahead.
-    if by_date and min(by_date) == (start + timedelta(days=1)).isoformat():
-        start += timedelta(days=1)
-    days = [by_date.get((start + timedelta(days=i)).isoformat()) for i in range(7)]
-    return tuple(ForecastDay(**day) for day in days) if all(days) else ()
+    return _week(_cached_days(row, utc), start) if row else ()

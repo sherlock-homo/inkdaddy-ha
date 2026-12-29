@@ -473,3 +473,22 @@ def test_pre_palette_theme_metadata_can_be_opened_and_replaced(catalog):
         config["theme"] = {"primary": "red", "accent": "white"}
         saved = dashboards.update_dashboard("archive", {"yaml": json.dumps(config)}, db)
         assert saved["config"]["theme"] == config["theme"]
+
+
+def test_dashboard_dark_mode_persists_and_uses_hardware_power_status(catalog):
+    with catalog() as db:
+        screen = db.scalar(select(Device).where(Device.device_uid == "test-panel"))
+        screen.power_mode, screen.power_state, screen.battery_percent = "battery", 3, 59
+        spec = {"name": "Bedside", "widgets": [
+            {**DATE, "id": "battery", "type": "big_number", "source": {"type": "device_battery"}}
+        ], "theme": {"dark_mode": True}}
+        dashboards.update_dashboard("cards", {"yaml": json.dumps(spec)}, db)
+        config = dashboards.get_dashboard("cards", db)["config"]
+        assert config["theme"]["dark_mode"] is True
+        [battery] = resolve_widget_text(db, config, NOW, screen)
+        assert battery.value == "59%" and battery.detail == "Charging"
+        dark = dashboards.preview_dashboard("cards", "test-panel", photo_id=None, db=db)
+        assert Image.open(BytesIO(dark.body)).getpixel((0, 0)) == (0, 0, 0)
+        screen.power_mode, screen.power_state = "plugged", 1
+        [battery] = resolve_widget_text(db, config, NOW, screen)
+        assert battery.detail == ""

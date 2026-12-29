@@ -569,10 +569,10 @@ widgets:
 
 
 @pytest.mark.parametrize(
-    ("peer", "cached"), [(3, False), (4, True)], indirect=["peer"],
-    ids=["revision-3-palette", "revision-4-photo-cache"],
+    ("peer", "revision"), [(3, 3), (4, 4), (5, 5)], indirect=["peer"],
+    ids=["revision-3-palette", "revision-4-photo-cache", "revision-5-power-schedule"],
 )
-def test_palette_photo_to_case_bdx_and_display_receipt(peer, cached, app_catalog, monkeypatch):
+def test_palette_photo_to_case_bdx_and_display_receipt(peer, revision, app_catalog, monkeypatch):
     software, ready = peer
     client, sessions, clock = app_catalog
     controller = MatterController(ready["port"], ready["token"])
@@ -613,6 +613,17 @@ def test_palette_photo_to_case_bdx_and_display_receipt(peer, cached, app_catalog
     assert response_json(client.get(route))["current"] is None
     finish_display(software, controller, device_id, target, attempt, now=1_005)
     assert response_json(client.get(route))["current"] == pending
+    schedule = software.call("schedule")
+    if revision == 5:
+        assert controller.actions(target, "0").power_state == 1
+        assert schedule["interval_seconds"] == schedule["battery_interval_seconds"] == 3600
+        assert schedule["plugged_interval_seconds"] == 600
+        matter_delivery.sync_actions(controller, device_id, target)
+        with sessions() as db:
+            assert db.get(Device, device_id).power_state == 1
+    else:
+        assert controller.actions(target, "0").power_state is None
+        assert set(schedule) == ({"interval_seconds", "next_in_seconds"} if revision == 4 else set())
 
     clock.now += timedelta(hours=1)
     worker.run_playback_cycle(now=clock.now)
@@ -621,12 +632,28 @@ def test_palette_photo_to_case_bdx_and_display_receipt(peer, cached, app_catalog
     status = response_json(client.get(route))
     assert status["current"] == pending and status["pending"] is None
     assert len(status["upcoming"]) == 5
+    if revision == 5:
+        software.call("emit_power", power_state=3)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            matter_delivery.sync_actions(controller, device_id, target)
+            with sessions() as db:
+                if db.get(Device, device_id).power_state == 3:
+                    break
+            time.sleep(0.05)
+        else:
+            pytest.fail("The Matter subscription did not report the active charger.")
+        assert controller.actions(target, "0").actions == []
     with sessions() as db:
         playback.apply_playback_action(db, db.get(Device, device_id), "refresh_current", clock.now)
         db.commit()
     forced = matter_delivery.deliver_frame(controller, device_id, target, None, now=4_603)
     assert forced is not None and forced.transfer_id != attempt.transfer_id
-    if cached:
+    if revision == 5:
+        schedule = software.call("schedule")
+        assert schedule["interval_seconds"] == schedule["plugged_interval_seconds"] == 600
+        assert schedule["battery_interval_seconds"] == 3600
+    if revision >= 4:
         assert software.call("download", transfer_id=forced.transfer_id) == {
             "transport": "CASE/cache", "wire_byte_count": 0, "byte_count": len(expected),
             "sha256": checksum, "displayed": False,

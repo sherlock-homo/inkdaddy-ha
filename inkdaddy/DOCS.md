@@ -3,11 +3,19 @@
 1. Pair the display in the Home Assistant Companion app. Scan the Matter QR code on the display.
 2. Open the inkDaddy app and choose **Devices → Connect a display**. Select the display and choose **Connect display**, or enter the temporary sharing code from the display’s Matter device page.
 3. Add photos and create dashboards. Pick a layout and add widgets for recent Home Assistant sensor readings, weather, the local date, location, or the display’s battery. Use **Preview** to check how a dashboard will look on the chosen display.
-4. Open **Displays → Edit playlist** to choose what rotates on the frame. The default interval is 60 minutes. To change it, open **Devices**, enter a new interval for the frame, and select **Save schedule**. The Displays tab shows the last confirmed frame and the next five scheduled slots.
+4. Open **Displays → Edit playlist** to choose what rotates on the frame. Open **Devices**, enter your intervals and select **Save schedule**. The Displays tab shows the last confirmed frame and the next five scheduled slots.
 
 Open **Integrations → Home Assistant settings** to manage the connection and browse entities. For connection troubleshooting, open **Settings → Diagnostics**.
 
 When upgrading from dev.19 or earlier, keep an app backup with that version. The upgrade converts stored playback times from hours to minutes. To return to the earlier version, restore its matching app backup.
+
+## Refresh schedule
+
+In **Devices**, choose **Automatic** to follow the frame’s power report. The plugged-in default is **10 minutes per screen**. Battery playback keeps your existing interval, initially 60 minutes per cycle. Both fields accept 10 to 3600 whole minutes. Automatic uses battery timing if no power report is available. **Always on** or **Battery** locks the timing to that schedule without changing what the battery indicator reports. A forced schedule can also be used with older firmware.
+
+Firmware v10 reports power over Matter and receives offline photo intervals with the next eligible frame transfer. Changing power preserves the playlist position. A confirmed dashboard refreshes to show the new status. An in-progress transfer keeps its original image. Photos retain their own colors and captions.
+
+On a stock XIAO MG24 the USB serial bridge provides a clue that a cable is connected. Some wall chargers and charge-only cables may go undetected. Use **Always on** in that case. The plug means external power. **Charging (est.)** requires a sustained rise across three quiet battery readings while USB is detected. A flat reading does not prove a full battery. **Charging** and **Plugged in · Not charging** require a hardware charge-status input.
 
 ## Updates
 
@@ -19,13 +27,13 @@ The same tab lists the firmware versions Home Assistant has recorded for registe
 
 The dashboard grid covers the entire frame. The starter places Date, Current weather and Battery in the top row. The seven-day forecast fills the bottom row. Select a tile to move it or drag an edge to resize it. The battery graphic fills to the reported percentage. The current weather tile uses your selected Home Assistant weather entity.
 
-In **Dashboards**, open **Dashboard colors** and choose a scheme or select a primary and accent ink individually. **Preview** shows the layout before you save. To change the weekly forecast, select its tile, use **Find a city**, choose a result and set °F or °C. Save the dashboard to apply it. Existing custom layouts can add a **7-day forecast** from the widget picker.
+In **Dashboards**, open **Dashboard colors**. Enable **Dark mode** for light text on black paper, or leave it off for the original light dashboard. Choose a scheme or select a primary and accent ink individually. **Preview** shows the layout before you save. To change the weekly forecast, select its tile, use **Find a city**, choose a result and set °F or °C. Save the dashboard to apply it. Existing custom layouts can add a **7-day forecast** from the widget picker.
 
-The weekly forecast shows seven dates for the selected city. Weather comes from 7Timer! and uses the chosen Fahrenheit or Celsius units. City searches use Open-Meteo and GeoNames. The app caches forecasts for three hours and can use a cached week for up to 24 hours. [7Timer!](https://www.7timer.info/), [Open-Meteo](https://open-meteo.com/), [GeoNames](https://www.geonames.org/), [geocoding licence](https://creativecommons.org/licenses/by/4.0/).
+The weekly forecast shows seven dates for the selected city. Weather comes from 7Timer! and uses the chosen Fahrenheit or Celsius units. City searches use Open-Meteo and GeoNames. The app checks for an updated forecast every three hours and at local midnight. If the provider misses an update, the frame shows the remaining dated days for up to 24 hours from retrieval. The app retries after ten minutes. [7Timer!](https://www.7timer.info/), [Open-Meteo](https://open-meteo.com/), [GeoNames](https://www.geonames.org/), [geocoding licence](https://creativecommons.org/licenses/by/4.0/).
 
 ## Photos and overlays
 
-- To alternate between the playlist and a full-screen dashboard, open **Devices**, choose **Alternate photos and dashboard**, select the dashboard, and **Save schedule**. The cycle length covers both halves. For example, 60 minutes gives each photo 30 minutes and each dashboard 30 minutes. The next photo follows playlist order. A photo can still have its own overlay.
+- To alternate between the playlist and a full-screen dashboard, open **Devices**, choose **Alternate photos and dashboard**, select the dashboard, and **Save schedule**. On battery, a 60-minute cycle gives each photo 30 minutes and each dashboard 30 minutes. With the default plugged-in timing, each gets 10 minutes. The next photo follows playlist order. A photo can still have its own overlay.
 - In **Photos**, choose **Intelligent Crop** to fill the frame around the strongest visual detail. Open the photo’s framing editor to preview a different fit, reposition the focus, or change the zoom. The original upload and previous processed image, preview, and raw frame versions stay in the app’s private Home Assistant storage.
 - In **Dashboards → Photo overlays**, choose your display, **Photo details**, then **Apply overlay**. The date and place sit directly on the picture. The app chooses the position, size, line breaks and light or dark ink for each crop. It gently adjusts competing tones near the letters. The original stays untouched.
 - The app checks for upright faces locally with the bundled [pico detector](https://github.com/nenadmarkus/pico). It discards the face positions after drawing. Profiles, small faces and sunglasses can fool it. If all positions overlap detected faces, or both fields are missing, you get the photograph alone. Select **No overlay** for a clean photo every time.

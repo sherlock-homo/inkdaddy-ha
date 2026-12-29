@@ -12,6 +12,17 @@ from inkdaddy_hub.services.dashboard_content import dashboard_config
 
 
 class DashboardValidationTests(unittest.TestCase):
+    def test_dark_mode_is_an_optional_boolean(self):
+        for dark in (True, False):
+            config = {"theme": {"dark_mode": dark}}
+            self.assertIs(validate_dashboard_config(config)["theme"]["dark_mode"], dark)
+        for invalid in ("false", 1, None, {}):
+            config = {"theme": {"dark_mode": invalid}}
+            with self.assertRaisesRegex(DashboardValidationError, "dark_mode"):
+                validate_dashboard_config(config)
+            # A saved offer may contain arbitrary metadata from older imports.
+            self.assertEqual(validate_dashboard_config(config, historical=True)["theme"], config["theme"])
+
     def test_cached_dashboard_returns_an_independent_config(self):
         expected = dashboard_config(None)
         edited = dashboard_config(None)

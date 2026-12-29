@@ -1,4 +1,4 @@
-"""Version 4. Native ink artwork for the 800 × 480 paper dashboard."""
+"""Native ink artwork for the 800 × 480 paper dashboard, editions 4 and 5."""
 
 from __future__ import annotations
 
@@ -8,7 +8,7 @@ from functools import lru_cache
 from math import cos, radians, sin
 from typing import TYPE_CHECKING, Any
 
-from PIL import Image, ImageDraw
+from PIL import Image, ImageChops, ImageDraw
 
 from .dashboard_art import _drawing, _font, _text
 from .dashboard_paper import _violet
@@ -18,6 +18,28 @@ if TYPE_CHECKING:
     from .dashboard_content import WidgetText
 
 Ink = tuple[int, int, int]
+
+
+def dark_paper(sheet: Image.Image) -> Image.Image:
+    """Relight a finished dashboard in panel inks, without touching photo layers."""
+
+    def ink_mask(ink: Ink) -> Image.Image:
+        difference = ImageChops.difference(sheet, Image.new("RGB", sheet.size, ink))
+        return difference.convert("L").point([255] + [0] * 255)
+
+    night = sheet.copy()
+    night.paste(BLACK, mask=ink_mask(WHITE))
+    night.paste(WHITE, mask=ink_mask(BLACK))
+    # Pure blue is difficult to see on black. Interleave paper white with
+    # blue at a different pitch from the red dots in violet. Preserve the
+    # warm gold of the sun and moon and the low-battery warning verbatim.
+    w, h = sheet.size
+    blue = Image.new("RGB", sheet.size, WHITE)
+    d = ImageDraw.Draw(blue)
+    for x in range(0, w + h, 3):
+        d.line((x, 0, x - h, h), fill=BLUE)
+    night.paste(blue, mask=ink_mask(BLUE))
+    return night
 
 
 @lru_cache(maxsize=48)
@@ -129,7 +151,7 @@ def _date_parts(value: str) -> tuple[str, str, str] | None:
     return weekday, month, parts[2].lstrip("0") or "0"
 
 
-def date_tile(size: tuple[int, int], widget: WidgetText) -> Image.Image:
+def date_tile(size: tuple[int, int], widget: WidgetText, *, primary: Ink = BLUE) -> Image.Image:
     tile = Image.new("RGB", size, WHITE)
     d = _drawing(tile)
     w, h = size
@@ -144,7 +166,8 @@ def date_tile(size: tuple[int, int], widget: WidgetText) -> Image.Image:
     _text(d, title, cx, cy + 58, w - 30, 23, BLACK, weight=480, anchor="mm")
     mask = Image.new("L", size)
     _text(_drawing(mask), number, cx, cy - 2, w - 30, 92, 255, weight=440, anchor="mm")
-    tile.paste(_violet(size), (0, 0), mask)
+    number_ink = _violet(size) if primary == BLUE else BLACK if primary == WHITE else primary
+    tile.paste(number_ink, (0, 0), mask)
     _text(d, month.upper(), cx, cy - 66, w - 30, 19, BLACK, weight=540, anchor="mm")
     return tile
 
@@ -165,12 +188,28 @@ def _battery(tile: Image.Image, widget: WidgetText, cx: int, cy: int) -> None:
         d.rectangle((x + 4, y + 4, x + 3 + amount, y + 13), fill=RED if level <= 20 else BLUE)
 
 
-def battery_tile(size: tuple[int, int], widget: WidgetText) -> Image.Image:
+def is_plugged_in(widget: WidgetText, edition: int) -> bool:
+    return edition >= 5 and widget.detail.startswith(("Plugged in", "Charging"))
+
+
+def _plug(draw: ImageDraw.ImageDraw, x: int, y: int) -> None:
+    """A small power plug drawn independently of the battery's state of charge."""
+    for dx in (-4, 4):
+        draw.line((x + dx, y - 9, x + dx, y - 3), fill=BLACK, width=2)
+    draw.rounded_rectangle((x - 6, y - 4, x + 6, y + 5), radius=3, fill=BLACK)
+    draw.line((x, y + 5, x, y + 9), fill=BLACK, width=3)
+
+
+def battery_tile(
+    size: tuple[int, int], widget: WidgetText, *, powered: bool = False
+) -> Image.Image:
     tile = Image.new("RGB", size, WHITE)
     d = _drawing(tile)
     w, h = size
     cx, cy = w // 2, h // 2
-    _battery(tile, widget, cx, cy - 66)
+    if powered:
+        _plug(d, cx - 28, cy - 66)
+    _battery(tile, widget, cx + 12 if powered else cx, cy - 66)
     _text(d, widget.value, cx, cy - 2, w - 30, 56, BLACK, weight=410, anchor="mm")
     label = "Battery" if widget.label in ("", "Display battery") else widget.label
     _text(d, label, cx, cy + 58, w - 30, 23, BLACK, weight=480, anchor="mm")
@@ -227,7 +266,12 @@ def weather_tile(size: tuple[int, int], widget: WidgetText) -> Image.Image:
 
 
 def forecast_tile(
-    size: tuple[int, int], forecast: WidgetText, accent: Ink, *, heading: str | None = None
+    size: tuple[int, int],
+    forecast: WidgetText,
+    accent: Ink,
+    *,
+    heading: str | None = None,
+    center_days: bool = False,
 ) -> Image.Image:
     tile = Image.new("RGB", size, WHITE)
     d = _drawing(tile)
@@ -257,13 +301,16 @@ def forecast_tile(
             anchor="mm",
         )
         return tile
-    col = (w - 2 * pad) / 7
+    # Distribute a short week evenly without pushing a pair to opposite edges.
+    columns = max(4, min(len(days), 7)) if center_days else 7
+    col = (w - 2 * pad) / columns
+    offset = (columns - min(len(days), 7)) / 2 if center_days else 0
     width = int(col) - 2
     wide = col > 75
     top = h // 2 - 50
     degree = "" if compact else "°"
     for i, day in enumerate(days[:7]):
-        x = round(pad + (i + 0.5) * col)
+        x = round(pad + (i + offset + 0.5) * col)
         label = date.fromisoformat(day.date).strftime("%a")
         _text(
             d,
@@ -314,7 +361,9 @@ _OVERVIEW = {
 }
 
 
-def overview(tiles: list[dict[str, Any]], widgets: list[WidgetText]) -> Image.Image | None:
+def overview(
+    tiles: list[dict[str, Any]], widgets: list[WidgetText], *, edition: int = 4
+) -> Image.Image | None:
     if (
         len(tiles) != 4
         or {str(t.get("source", {}).get("type")): (t["x"], t["y"], t["w"], t["h"]) for t in tiles}
@@ -335,7 +384,21 @@ def overview(tiles: list[dict[str, Any]], widgets: list[WidgetText]) -> Image.Im
     custom_battery = battery.label not in ("Battery", "Display battery", "")
     if custom_battery:
         _text(d, battery.label, 590, 43, 116, 18, BLACK, weight=480, anchor="rm")
-    _text(d, level, 695, 43, 95 if custom_battery else 212, 23, BLACK, weight=480, anchor="rm")
+    powered = is_plugged_in(battery, edition)
+    if powered:
+        _plug(d, 688, 43)
+    shift = 22 if powered else 0
+    _text(
+        d,
+        level,
+        695 - shift,
+        43,
+        (95 if custom_battery else 212) - shift,
+        23,
+        BLACK,
+        weight=480,
+        anchor="rm",
+    )
     _battery(tile, battery, 731, 43)
     _text(d, battery.detail, 752, 72, 250, 16, BLACK, anchor="rm")
 
@@ -369,5 +432,6 @@ def overview(tiles: list[dict[str, Any]], widgets: list[WidgetText]) -> Image.Im
         for p in (title, forecast.value if custom else "", degrees if degrees != unit else "")
         if p
     )
-    tile.paste(forecast_tile((800, 237), forecast, YELLOW, heading=heading), (0, 243))
+    strip = forecast_tile((800, 237), forecast, YELLOW, heading=heading, center_days=edition >= 5)
+    tile.paste(strip, (0, 243))
     return tile

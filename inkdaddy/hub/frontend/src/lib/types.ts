@@ -18,7 +18,16 @@ export interface AlbumRecord {
   item_count: number;
 }
 
-export interface DeviceRecord {
+export type PowerMode = "auto" | "plugged" | "battery";
+
+export interface BatteryReading {
+  power_state: 0 | 1 | 2 | 3 | 4 | 5;
+  power_label: string;
+  battery_percent: number | null;
+  battery_voltage: number | null;
+}
+
+export interface DeviceRecord extends BatteryReading {
   id: string;
   device_uid: string;
   name: string;
@@ -27,6 +36,9 @@ export interface DeviceRecord {
   provisioned: boolean;
   mesh_connected: boolean;
   refresh_interval_minutes: number;
+  plugged_interval_minutes: number;
+  power_mode: PowerMode;
+  active_interval_seconds: number;
   interlace_dashboard_id: string | null;
   refresh_interval_warning: boolean;
   selected_source_type: string;
@@ -34,14 +46,10 @@ export interface DeviceRecord {
   last_seen_at: string | null;
   last_refresh_result: string | null;
   last_frame_id: string | null;
-  battery_percent: number | null;
-  battery_voltage: number | null;
 }
 
-export interface DeviceHistoryRecord {
+export interface DeviceHistoryRecord extends BatteryReading {
   status: string;
-  battery_percent: number | null;
-  battery_voltage: number | null;
   created_at: string;
 }
 
@@ -91,7 +99,7 @@ export interface DashboardWidget {
 }
 
 export type PanelColor = "black" | "white" | "red" | "yellow" | "green" | "blue";
-export type DashboardTheme = { primary: PanelColor; accent: PanelColor };
+export type DashboardTheme = { primary: PanelColor; accent: PanelColor; dark_mode?: boolean };
 
 export interface DashboardConfig {
   theme?: Partial<DashboardTheme>;

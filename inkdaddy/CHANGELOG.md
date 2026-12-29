@@ -1,3 +1,10 @@
+## 0.2.0-dev.32
+
+- Set separate plugged-in and battery schedules. Automatic switching and offline intervals require firmware v10. Use **Always on** for a fixed plugged-in schedule.
+- Show a power plug and distinguish estimated charging from hardware-reported charging.
+- Keep valid forecast dates visible across midnight and retry incomplete updates.
+- Turn on **Dark mode** per dashboard. Existing light dashboards, photos and pending transfers retain their appearance.
+
 ## 0.2.0-dev.31
 
 - Place the date and location directly in each photo’s quieter areas. Check for faces locally, adjust the lettering to the available space and use light or dark ink to keep it readable.

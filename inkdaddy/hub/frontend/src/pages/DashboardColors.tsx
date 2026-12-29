@@ -23,14 +23,20 @@ export function DashboardColors({ theme, disabled, onChange }: {
   return <details className="dd-colors">
     <summary><strong>Dashboard colors</strong><span className="dd-color-swatch" style={{ background: colors[theme.primary] }} />
       <span className="dd-color-swatch" style={{ background: colors[theme.accent] }} />
-      <span className="dd-color-summary">{colorName(theme.primary)} / {colorName(theme.accent)}</span>
+      <span className="dd-color-summary">{colorName(theme.primary)} / {colorName(theme.accent)}{theme.dark_mode && " · Dark"}</span>
     </summary>
     <div className="dd-color-controls">
+      <label className="dd-dark-mode">
+        <input type="checkbox" role="switch" checked={theme.dark_mode === true} disabled={disabled}
+          onChange={(event) => onChange({ ...theme, dark_mode: event.target.checked })} />
+        Dark mode
+      </label>
+      <p className="dd-hint">Use light text on black for this dashboard. Photos keep their original colors.</p>
       {theme.primary === "blue" && theme.accent === "yellow" &&
         <p className="dd-hint">The overview pairs the date and battery at the top, with current conditions and an open weekly forecast below. Red and blue dots make violet on the display.</p>}
       <div className="dd-color-schemes" role="group" aria-label="Color schemes">
         {schemes.map(({ name, primary, accent }) => <button key={name} type="button" disabled={disabled}
-          aria-pressed={theme.primary === primary && theme.accent === accent} onClick={() => onChange({ primary, accent })}>
+          aria-pressed={theme.primary === primary && theme.accent === accent} onClick={() => onChange({ ...theme, primary, accent })}>
           {name}
         </button>)}
       </div>

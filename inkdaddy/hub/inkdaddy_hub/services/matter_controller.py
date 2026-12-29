@@ -49,6 +49,12 @@ class _UnixHTTPConnection(http.client.HTTPConnection):
 
 
 @dataclass(frozen=True)
+class ActionReport:
+    actions: list[dict[str, Any]]
+    power_state: int | None = None
+
+
+@dataclass(frozen=True)
 class MatterController:
     port: int | None
     token: str = field(repr=False)
@@ -129,14 +135,16 @@ class MatterController:
         path = self._frame_path(target, transfer_id)
         return self.request("GET", f"{path}?cached=1", timeout=3)
 
-    def actions(self, target: str, after: str) -> list[dict[str, Any]]:
+    def actions(self, target: str, after: str) -> ActionReport:
         target = node_id(target)
         number = event_number(after)
         reply = self.request("GET", f"/v1/nodes/{target}/actions?after={number}", timeout=3)
         actions = reply.get("actions")
         if not isinstance(actions, list) or len(actions) > 128 or any(not isinstance(item, dict) for item in actions):
             raise MatterControllerError("The Matter controller returned invalid playback events.")
-        return actions
+        state = reply.get("power_state")
+        # Unknown future telemetry must not block button actions.
+        return ActionReport(actions, state if type(state) is int and 0 <= state <= 5 else None)
 
     def set_playback(self, target: str, playing: bool) -> None:
         response = self.request(

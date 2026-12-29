@@ -237,6 +237,7 @@ def _record_manifest_debug(
     db.add(
         DeviceStatusHistory(
             device_id=device.id,
+            power_state=device.power_state,
             battery_percent=device.battery_percent,
             battery_voltage=device.battery_voltage,
             status="debug:manifest_request",
@@ -302,6 +303,7 @@ def _handle_refresh_result(db: Session, request: FrameTransferRequest) -> bytes:
     db.add(
         DeviceStatusHistory(
             device_id=device.id,
+            power_state=device.power_state,
             battery_percent=device.battery_percent,
             battery_voltage=device.battery_voltage,
             status=f"refresh:{result}",

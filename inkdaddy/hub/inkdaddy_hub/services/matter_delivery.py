@@ -27,6 +27,7 @@ from .playback import (
     invalidate_matter_transfer,
     matter_transfer_failed,
     record_matter_transfer_failure,
+    record_power_state,
 )
 
 LOGGER = logging.getLogger(__name__)
@@ -112,15 +113,16 @@ def sync_actions(controller: MatterController, device_id: int, target: str) -> N
         if binding is None or binding.node_id != target:
             return
         after = binding.last_action_number
+        previous_power = db.scalar(select(Device.power_state).where(Device.id == device_id))
     try:
         reported = controller.actions(target, after)
         events = [
-            (event_number(entry.get("event_number")), entry.get("action")) for entry in reported
+            (event_number(entry.get("event_number")), entry.get("action")) for entry in reported.actions
         ]
         events.sort(key=lambda event: event[0])
     except (MatterControllerError, ValueError, TypeError):
         return
-    if not events:
+    if not events and (reported.power_state is None or reported.power_state == previous_power):
         return
     with SessionLocal() as db:
         begin_playback_write(db)
@@ -128,6 +130,8 @@ def sync_actions(controller: MatterController, device_id: int, target: str) -> N
         device = db.get(Device, device_id)
         if binding is None or binding.node_id != target or device is None:
             return
+        if reported.power_state is not None:
+            record_power_state(db, device, reported.power_state)
         pending_mirror = db.get(MatterPlaybackIntent, device_id) is not None
         last = event_number(binding.last_action_number)
         for number, action in events:

@@ -40,10 +40,12 @@ from ..services.playback import (
     slot_interval_seconds,
     update_playback_schedule,
 )
+from ..services.power import power_label
 from ..services.rendering import render_preview_png_bytes
 
 router = APIRouter(prefix="/api/devices", tags=["devices"])
 MANAGED_DEVICE_FIELDS = frozenset({
+    "plugged_interval_minutes", "power_mode",
     "name", "selected_source_type", "selected_source_id", "refresh_interval_minutes", "interlace_dashboard_id",
 })
 
@@ -65,6 +67,11 @@ def _device_payload(device: Device) -> dict[str, object]:
         "provisioned": device.provisioned,
         "mesh_connected": device.mesh_connected,
         "refresh_interval_minutes": device.refresh_interval_minutes,
+        "plugged_interval_minutes": device.plugged_interval_minutes,
+        "power_mode": device.power_mode,
+        "power_state": device.power_state,
+        "power_label": power_label(device.power_state),
+        "active_interval_seconds": slot_interval_seconds(device),
         "interlace_dashboard_id": device.interlace_dashboard_id,
         "refresh_interval_warning": warning,
         "selected_source_type": device.selected_source_type,
@@ -125,14 +132,23 @@ def _apply_device_payload(db: Session, device: Device, payload: dict[str, object
         if key in payload and payload[key] is not None:
             setattr(device, key, float(payload[key]))
     interval = _interval_from_payload(payload)
-    if interval is not None or "interlace_dashboard_id" in payload:
+    if interval is not None or {"interlace_dashboard_id", "plugged_interval_minutes", "power_mode"} & payload.keys():
+        plugged = payload.get("plugged_interval_minutes", device.plugged_interval_minutes or 10)
+        if type(plugged) is not int or not 10 <= plugged <= 3600:
+            raise HTTPException(status_code=422, detail="Enter a plugged-in interval of 10 to 3600 whole minutes.")
+        mode = payload.get("power_mode", device.power_mode or "auto")
+        if not isinstance(mode, str) or mode not in ("auto", "battery", "plugged"):
+            raise HTTPException(status_code=422, detail="Choose Automatic, Always on or Battery.")
         dashboard = payload.get("interlace_dashboard_id", device.interlace_dashboard_id)
         if dashboard is not None and (
             not isinstance(dashboard, str) or not dashboard or len(dashboard) > 128
             or (dashboard != "sample" and get_dashboard_record(db, dashboard) is None)
         ):
             raise HTTPException(status_code=422, detail="Select an available dashboard for alternating playback.")
-        update_playback_schedule(db, device, interval or device.refresh_interval_minutes or 60, dashboard)
+        update_playback_schedule(
+            db, device, interval or device.refresh_interval_minutes or 60, dashboard,
+            plugged_interval_minutes=plugged, power_mode=mode,
+        )
 
 
 def _interval_from_payload(payload: dict[str, object]) -> int | None:
@@ -181,14 +197,14 @@ def update_device(device_id: str, payload: dict[str, object], db: Session = Depe
         if not isinstance(name, str) or not name.strip() or len(name.strip()) > 255:
             raise HTTPException(status_code=422, detail="Enter a display name between 1 and 255 characters.")
         payload = {**payload, "name": name.strip()}
-    previous_schedule = (device.refresh_interval_minutes, device.interlace_dashboard_id)
+    previous_schedule = (slot_interval_seconds(device), device.interlace_dashboard_id)
     _apply_device_payload(db, device, payload)
     assigned = set()
     if previous_selection != (device.selected_source_type, device.selected_source_id):
         reset_selection(db, device)
         if device.selected_source_type == "dashboard":
             assigned.add(device.selected_source_id or "sample")
-    if device.provisioned and (device.refresh_interval_minutes, device.interlace_dashboard_id) != previous_schedule:
+    if device.provisioned and (slot_interval_seconds(device), device.interlace_dashboard_id) != previous_schedule:
         refresh_playback_slots(db, device)
         if device.interlace_dashboard_id:
             assigned.add(device.interlace_dashboard_id)
@@ -229,6 +245,7 @@ def heartbeat(device_id: str, payload: dict[str, object], db: Session = Depends(
     db.add(
         DeviceStatusHistory(
             device_id=device.id,
+            power_state=device.power_state,
             battery_percent=device.battery_percent,
             battery_voltage=device.battery_voltage,
             status=str(payload.get("status") or "heartbeat"),
@@ -254,6 +271,8 @@ def status_history(device_id: str, limit: int = 50, db: Session = Depends(get_db
             {
                 "status": row.status,
                 "battery_percent": row.battery_percent,
+                "power_state": row.power_state,
+                "power_label": power_label(row.power_state),
                 "battery_voltage": row.battery_voltage,
                 "created_at": row.created_at.isoformat(),
             }
@@ -390,6 +409,11 @@ def device_config(device_id: str, db: Session = Depends(get_db)) -> dict[str, ob
     return {
         "device_uid": device.device_uid,
         "refresh_interval_minutes": device.refresh_interval_minutes,
+        "plugged_interval_minutes": device.plugged_interval_minutes,
+        "power_mode": device.power_mode,
+        "power_state": device.power_state,
+        "power_label": power_label(device.power_state),
+        "active_interval_seconds": slot_interval_seconds(device),
         "interlace_dashboard_id": device.interlace_dashboard_id,
         "selected_source_type": device.selected_source_type,
         "selected_source_id": device.selected_source_id,
@@ -418,6 +442,7 @@ def refresh_result(device_id: str, payload: dict[str, object], db: Session = Dep
     db.add(
         DeviceStatusHistory(
             device_id=device.id,
+            power_state=device.power_state,
             battery_percent=device.battery_percent,
             battery_voltage=device.battery_voltage,
             status=f"refresh:{device.last_refresh_result}",

@@ -21,7 +21,7 @@ from inkdaddy_hub.models import (
     Playback, PlaybackOffer,
 )
 from inkdaddy_hub.services import ha_matter_share, matter_delivery, matter_frame_broker, playback
-from inkdaddy_hub.services.matter_controller import MatterControllerError
+from inkdaddy_hub.services.matter_controller import ActionReport, MatterController, MatterControllerError
 from inkdaddy_hub.services.matter_delivery import (
     MISSING_RECEIPT_RECHECK_SECONDS,
     deliver_frame,
@@ -173,7 +173,7 @@ def test_delivery_worker_prioritizes_the_first_frame(tmp_path, monkeypatch, deli
     def actions(target, after):
         assert target == node and after == "0"
         calls.append("actions")
-        return [{"event_number": "1", "action": "next_content"}]
+        return ActionReport([{"event_number": "1", "action": "next_content"}])
 
     def send(target, transfer_id, payload, digest, cache):
         calls.append("send")
@@ -534,7 +534,7 @@ def test_matter_switch_replay_does_not_reapply_the_same_action(linked_display, m
     def actions(target, after):
         assert target == node
         requested.append(after)
-        return events
+        return ActionReport(events)
 
     monkeypatch.setattr(controller, "actions", actions, raising=False)
     mirror_playback(controller, device_id, node, None, now=0)
@@ -564,7 +564,7 @@ def test_app_playback_mirror_keeps_newer_intent_during_an_inflight_write(linked_
             assert db.get(MatterPlaybackIntent, device_id).playing is False
             assert db.get(Playback, device_id).paused
 
-        controller.actions = lambda *_: [{"event_number": "1", "action": "play"}]
+        controller.actions = lambda *_: ActionReport([{"event_number": "1", "action": "play"}])
         sync_actions(controller, device_id, node)
         with SessionLocal() as db:
             assert db.get(Playback, device_id).paused
@@ -572,9 +572,24 @@ def test_app_playback_mirror_keeps_newer_intent_during_an_inflight_write(linked_
         mirror_playback(controller, device_id, node, None, now=5)
         assert controller.mirrored == [(node, False)]
 
-        controller.actions = lambda *_: [{"event_number": "2", "action": "pause"}]
+        controller.actions = lambda *_: ActionReport([{"event_number": "2", "action": "pause"}])
         sync_actions(controller, device_id, node)
         state = client.get(f"/api/devices/{uid}/playback").json()
         assert state["paused"] is True and state["syncing_controls"] is False
         assert mirror_playback(controller, device_id, node, None, now=10) is None
         assert controller.mirrored == [(node, False)]
+
+
+@pytest.mark.parametrize("value,expected", [(2, 2), (3, 3), (4, 4), (None, 0), ("2", 0), (True, 0), (5, 5), (6, 0)])
+def test_power_subscription_updates_without_button_events(linked_display, monkeypatch, value, expected):
+    device_id, controller = linked_display
+    target = controller.identity["node_id"]
+    monkeypatch.setattr(MatterController, "request", lambda *a, **kw: {"actions": [], "power_state": value})
+    client = MatterController(None, "")
+    sync_actions(client, device_id, target)
+    sync_actions(client, device_id, target)
+    with SessionLocal() as db:
+        device = db.get(Device, device_id)
+        assert device.power_state == expected
+        assert playback.slot_interval_seconds(device) == (600 if expected else 3600)
+        assert db.get(MatterFrameBinding, device_id).last_action_number == "0"

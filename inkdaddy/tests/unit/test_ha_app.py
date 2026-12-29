@@ -407,3 +407,32 @@ def test_overview_upgrade_preserves_sources_and_later_layout_edits(monkeypatch):
     with Session(engine) as db:
         assert db.get(Dashboard, 1).current_yaml == source
     engine.dispose()
+
+
+def test_power_upgrade_preserves_previous_schedule_and_history(monkeypatch):
+    from inkdaddy_hub import database
+    from inkdaddy_hub.models import Device, DeviceStatusHistory
+    from inkdaddy_hub.services.power import slot_interval_seconds
+
+    engine = create_engine("sqlite://")
+    Base.metadata.create_all(engine)
+    with Session(engine) as db:
+        device = Device(device_uid="legacy", name="Frame", refresh_interval_minutes=61,
+                        interlace_dashboard_id="sample")
+        db.add(device)
+        db.flush()
+        db.add(DeviceStatusHistory(device_id=device.id, status="ok", battery_percent=59))
+        db.commit()
+    with engine.begin() as conn:
+        for field in ("plugged_interval_minutes", "power_mode", "power_state"):
+            conn.exec_driver_sql(f"ALTER TABLE devices DROP COLUMN {field}")
+        conn.exec_driver_sql("ALTER TABLE device_status_history DROP COLUMN power_state")
+    monkeypatch.setattr(database, "engine", engine)
+    database.init_db()
+    database.init_db()
+    with Session(engine) as db:
+        device = db.get(Device, 1)
+        history = db.get(DeviceStatusHistory, 1)
+        assert (device.power_mode, device.power_state, device.plugged_interval_minutes) == ("auto", 0, 10)
+        assert slot_interval_seconds(device) == 1830
+        assert (history.power_state, history.battery_percent) == (0, 59)

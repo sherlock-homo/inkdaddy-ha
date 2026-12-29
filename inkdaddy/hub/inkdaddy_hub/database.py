@@ -40,7 +40,13 @@ def init_db() -> None:
             "photos": {"framing_json": "TEXT", "place_lookup": "VARCHAR(16)",
                        "place_key": "VARCHAR(64)", "place_label": "VARCHAR(180)", "place_retry_at": "TIMESTAMP",
                        "place_attempts": "INTEGER"},
-            "devices": {"overlay_dashboard_id": "VARCHAR(128)", "interlace_dashboard_id": "VARCHAR(128)"},
+            "devices": {
+                "overlay_dashboard_id": "VARCHAR(128)", "interlace_dashboard_id": "VARCHAR(128)",
+                "plugged_interval_minutes": "INTEGER NOT NULL DEFAULT 10",
+                "power_mode": "VARCHAR(8) NOT NULL DEFAULT 'auto'",
+                "power_state": "INTEGER NOT NULL DEFAULT 0",
+            },
+            "device_status_history": {"power_state": "INTEGER NOT NULL DEFAULT 0"},
             "ha_entity_cache": {"source_reported_at": "TIMESTAMP"},
             "playback": {
                 "manual_requested_at": "TIMESTAMP",

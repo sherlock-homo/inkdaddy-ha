@@ -52,6 +52,7 @@ from .dashboard_content import (
 )
 from .palette import PHOTO_DITHER_VERSION, WAVESHARE_7COLOR_6, raw_frame_from_image, raw_photo_frame
 from .photos import load_color_managed_photo, load_processed_photo, sweep_untracked_photo_derivatives
+from .power import battery_interval_seconds, plugged_interval_seconds, power_label, slot_interval_seconds
 from .rendering import build_frame_manifest
 
 UPCOMING_SLOTS = 5
@@ -85,11 +86,6 @@ def begin_playback_write(db: Session) -> None:
 
 def epoch_second(now: datetime) -> int:
     return int(now.timestamp())
-
-
-def slot_interval_seconds(device: Device) -> int:
-    minutes = device.refresh_interval_minutes or 60
-    return minutes * (30 if device.interlace_dashboard_id else 60)
 
 
 def _scheduled_second(device: Device, playback: Playback | None, now: datetime) -> int:
@@ -217,6 +213,11 @@ def offline_rotation(
         "next_in_seconds": 0 if playback.paused else min(interval, max(1, next_in)),
         "roster": [],
     }
+    # The controller omits the optional pair on older firmware. In a forced
+    # schedule the single active interval remains authoritative offline too.
+    if (device.power_mode or "auto") == "auto":
+        schedule["battery_interval_seconds"] = battery_interval_seconds(device)
+        schedule["plugged_interval_seconds"] = plugged_interval_seconds(device)
     # Live widgets may contain stale weather, calendar entries or sensor data.
     # An empty roster explicitly withdraws previously authorized photographs.
     if device.overlay_dashboard_id not in (None, "", PHOTO_DETAILS_OVERLAY):
@@ -339,19 +340,28 @@ def reset_selection(db: Session, device: Device, now: datetime | None = None) ->
 
 def update_playback_schedule(
     db: Session, device: Device, interval_minutes: int, dashboard_id: str | None, now: datetime | None = None,
+    *, plugged_interval_minutes: int | None = None, power_mode: str | None = None,
+    power_state: int | None = None,
 ) -> None:
     """Rebuild the future cadence while keeping the current offer and paused state."""
     old_dashboard = device.interlace_dashboard_id
-    if interval_minutes == device.refresh_interval_minutes and old_dashboard == dashboard_id:
-        return
+    old_interval = slot_interval_seconds(device)
     timestamp = now or _utc_now()
     playback = db.get(Playback, device.id) if device.id is not None else None
+    due = _scheduled_second(device, playback, timestamp)
+    device.refresh_interval_minutes = interval_minutes
+    if plugged_interval_minutes is not None:
+        device.plugged_interval_minutes = plugged_interval_minutes
+    if power_mode is not None:
+        device.power_mode = power_mode
+    if power_state is not None:
+        device.power_state = power_state
     if playback is None:
         device.interlace_dashboard_id = dashboard_id
-        device.refresh_interval_minutes = interval_minutes
         return
-    due = _scheduled_second(device, playback, timestamp)
-    position = _position(playback, due, slot_interval_seconds(device))
+    if old_dashboard == dashboard_id and old_interval == slot_interval_seconds(device):
+        return
+    position = _position(playback, due, old_interval)
     current = playback.anchor_second if playback.paused else due
 
     if bool(old_dashboard) != bool(dashboard_id):
@@ -377,7 +387,6 @@ def update_playback_schedule(
             previous = old_sources[(index - 1) % len(old_sources)]
             position = new_sources.index(previous) if previous in new_sources else (-1 if offered else 0)
     device.interlace_dashboard_id = dashboard_id
-    device.refresh_interval_minutes = interval_minutes
     interval = slot_interval_seconds(device)
     _set_anchor(playback, current, position)
     elapsed = max(0, epoch_second(timestamp) - due)
@@ -385,6 +394,27 @@ def update_playback_schedule(
     db.execute(delete(PlaybackSlot).where(
         PlaybackSlot.device_id == device.id, PlaybackSlot.scheduled_second > current,
     ))
+
+
+def record_power_state(db: Session, device: Device, state: int, now: datetime | None = None) -> None:
+    """Switch cadence without stepping the playlist or disturbing an in-flight receipt."""
+    old = device.power_state
+    if state == old:
+        return
+    timestamp = now or _utc_now()
+    update_playback_schedule(
+        db, device, device.refresh_interval_minutes, device.interlace_dashboard_id,
+        timestamp, power_state=state,
+    )
+    playback = db.get(Playback, device.id)
+    if not playback or playback.paused or power_label(old) == power_label(state):
+        return
+    due = _scheduled_second(device, playback, timestamp)
+    slot = db.get(PlaybackSlot, (device.id, due))
+    transfer = db.get(MatterFrameTransfer, device.id)
+    if (slot and slot.source_type == "dashboard" and transfer and transfer.acknowledged_at
+            and _slot_already_offered(db, slot)):
+        apply_playback_action(db, device, "refresh_current", timestamp)
 
 
 def update_refresh_interval(db: Session, device: Device, interval: int, now: datetime | None = None) -> None:
@@ -554,7 +584,7 @@ def _prepare_slot(
             time_kind="manual" if manual_requested_at is not None else "scheduled",
         )
         title = dashboard.name if dashboard else str(config.get("name", "Home Overview"))
-        dashboard_snapshot = {"art_version": 4, "config": config, "widgets": [asdict(widget) for widget in widgets]}
+        dashboard_snapshot = {"art_version": 5, "config": config, "widgets": [asdict(widget) for widget in widgets]}
         version = ("color-dashboard-v1", source.type, source.id, title, dashboard_snapshot)
         if repair_frame is not None and slot is not None:
             if slot.render_key != _render_key(version):

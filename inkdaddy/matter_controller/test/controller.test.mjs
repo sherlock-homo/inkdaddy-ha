@@ -97,7 +97,7 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
     }
   }
   const panel = new Endpoint(OnOffPlugInUnitDevice.with(FixtureFrameServer), {
-    id: "display", number: FRAME_ENDPOINT, [FixtureFrameServer.id]: { nodeUid: deviceUid },
+    id: "display", number: FRAME_ENDPOINT, [FixtureFrameServer.id]: { nodeUid: deviceUid, powerState: 1 },
   });
   await display.add(panel);
   const playbackSwitch = new Endpoint(OnOffPlugInUnitDevice, {
@@ -105,6 +105,11 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   });
   await display.add(playbackSwitch);
   await display.start();
+  // Historical event predates the subscription. Live power must win.
+  await panel.act(async (agent) => {
+    const frame = agent.get(FixtureFrameServer);
+    await frame.events.powerChanged.emit({ powerState: 4 }, frame.context);
+  });
 
   ha = await ServerNode.create(ServerNode.RootEndpointWithoutGroupcast, {
     id: "bdx-test-ha", network: await localNetwork(), commissioning: { enabled: false },
@@ -187,19 +192,29 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   assert.equal(acceptanceCount, 3);
 
   const actionsPath = `/v1/nodes/${paired.node_id}/actions`;
-  assert.deepEqual(await (await call(actionsPath)).json(), { actions: [] });
+  async function waitForPower(expected) {
+    for (let attempt = 0; attempt < 50; attempt++) {
+      const reply = await controller.actions(paired.node_id, 0n);
+      if (reply.power_state === expected) return reply;
+      await delay(100);
+    }
+    assert.fail("Missing subscription power state " + expected);
+  }
+  assert.deepEqual(await waitForPower(1), { actions: [], power_state: 1 });
   await panel.act(async (agent) => {
     const frame = agent.get(FixtureFrameServer);
+    await frame.events.powerChanged.emit({ powerState: 2 }, frame.context);
     await frame.events.playbackRequested.emit({ action: 0 }, frame.context);
     await frame.events.playbackRequested.emit({ action: 3 }, frame.context);
   });
+  await waitForPower(2);
   let actions = [];
   for (let attempt = 0; attempt < 50 && actions.length < 2; attempt++) {
     await delay(100);
     ({ actions } = await (await call(actionsPath)).json());
   }
   assert.deepEqual(actions.map(({ action }) => action), ["next_content", "pause"]);
-  assert.deepEqual(await (await call(`${actionsPath}?after=${actions[0].event_number}`)).json(), { actions: [actions[1]] });
+  assert.deepEqual(await (await call(`${actionsPath}?after=${actions[0].event_number}`)).json(), { actions: [actions[1]], power_state: 2 });
 
   const racePath = `/v1/nodes/${paired.node_id}/frames/${raceId}`;
   let didReply = false;
@@ -233,12 +248,16 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
 
   const cachedPath = `/v1/nodes/${paired.node_id}/frames/${cachedId}`;
   const key = "0011223344556677";
-  const cache = { photo_key: key, roster: [key, "9988776655443322"], interval_seconds: 1800, next_in_seconds: 1750 };
+  const cache = { photo_key: key, roster: [key, "9988776655443322"], interval_seconds: 1800, next_in_seconds: 1750,
+    battery_interval_seconds: 1800, plugged_interval_seconds: 600 };
   const queueCached = (overrides) => call(cachedPath, {
     method: "POST", body: raw, headers: { ...headers, "X-Frame-Cache": JSON.stringify({ ...cache, ...overrides }) },
   });
   for (const invalid of [{ roster: [] }, { roster: [key, key] }, { roster: [key, "0000000000000000"] },
-    { roster: [key, "bad-key"] }, { interval_seconds: 299 }, { next_in_seconds: 1801 }]) {
+    { roster: [key, "bad-key"] }, { interval_seconds: 299 }, { next_in_seconds: 1801 },
+    { battery_interval_seconds: undefined }, { plugged_interval_seconds: undefined },
+    { battery_interval_seconds: 299 }, { plugged_interval_seconds: 216001 },
+    { battery_interval_seconds: null }, { plugged_interval_seconds: 600.5 }]) {
     assert.equal((await queueCached(invalid)).status, 422);
   }
   assert.equal(acceptanceCount, 4);
@@ -248,6 +267,8 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   assert.equal(Buffer.from(cachedOffer.roster).toString("hex"), cache.roster.join(""));
   assert.equal(cachedOffer.intervalSeconds, 1800);
   assert.equal(cachedOffer.nextInSeconds, 1750);
+  assert.equal(cachedOffer.batteryIntervalSeconds, 1800);
+  assert.equal(cachedOffer.pluggedIntervalSeconds, 600);
   assert.equal(download, previousDownload);
   const cachedReceipt = { transfer_id: cachedId, state: "displayed", battery_percent: 50 };
   await panel.act(async (agent) => {
@@ -269,9 +290,14 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   server.closeAllConnections();
   await retired;
   await controller.close();
+  await panel.act(agent => { agent.get(FixtureFrameServer).state.powerState = 3; });
   controller = await startMatterController({ storagePath, network: inkNetwork });
   assert.deepEqual(await controller.nodes(), { nodes: [paired] });
-  assert.deepEqual(await controller.actions(paired.node_id, 0n), { actions });
+  assert.deepEqual(await waitForPower(3), { actions, power_state: 3 });
+  await panel.act(agent => { agent.get(FixtureFrameServer).state.powerState = 5; });
+  assert.deepEqual(await waitForPower(5), { actions, power_state: 5 });
+  await panel.act(agent => { agent.get(FixtureFrameServer).state.powerState = 0; });
+  assert.deepEqual(await waitForPower(0), { actions, power_state: 0 });
   assert.deepEqual(await controller.getCachedReceipt(paired.node_id, raceId), raceReceipt);
   assert.deepEqual(await controller.getCachedReceipt(paired.node_id, cachedId), cachedReceipt);
   assert.deepEqual(await controller.queueFrame(paired.node_id, transferId, raw, digest), { transfer_id: transferId, state: "displayed", battery_percent: 81.5 });

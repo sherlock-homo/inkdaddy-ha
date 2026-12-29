@@ -114,6 +114,8 @@ def validate_dashboard_config(config: dict[str, Any], *, historical: bool = Fals
             for key, color in theme.items() if key in ("primary", "accent")
         ):
             raise DashboardValidationError("Choose a panel ink for each dashboard color.")
+        if "dark_mode" in theme and not isinstance(theme["dark_mode"], bool):
+            raise DashboardValidationError("Set theme.dark_mode to true or false.")
 
     widgets = config.get("widgets", [])
     if not isinstance(widgets, list):

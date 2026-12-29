@@ -154,6 +154,7 @@ def record_udp_heartbeat(heartbeat: ParsedHeartbeat) -> None:
             db.add(
                 DeviceStatusHistory(
                     device_id=device.id,
+                    power_state=device.power_state,
                     battery_percent=device.battery_percent,
                     battery_voltage=device.battery_voltage,
                     status=heartbeat.status,

@@ -395,6 +395,7 @@ function DashboardEditor({ dashboard, devices, heading, onSave, onDelete, restor
                 onClick={() => { if (vacant) selectTile(vacant); }}>Add widget</button>
             </div>
             <div className="dd-canvas" aria-label="Dashboard tile layout" data-photo={Boolean(previewPhoto?.preview_url)}
+              data-dark={Boolean(theme.dark_mode && previewMode === "dashboard")}
               style={{ ...dashboardColorStyle(theme), backgroundImage: previewPhoto?.preview_url ? `url("${apiPath(previewPhoto.preview_url)}")` : undefined }}>
               {tiles.map((position) => {
                 const item = widgetAt(draft.widgets, position);
