@@ -5,7 +5,7 @@
 - [x] Send the always-powered preference to v12 over Matter, keep earlier firmware compatible and show sensed power separately.
 - [x] Record transfer progress and failure timing without retaining pictures or private metadata in logs.
 - [x] Verify release tests and backup.
-- [ ] Publish, upgrade and check settings and delivery on the target frame.
+- [x] Publish, upgrade and check settings, dashboard and photo delivery on the target frame.
 
 ## 2026-12-29 · Power and dashboard
 
