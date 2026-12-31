@@ -15,7 +15,9 @@ In **Devices**, choose **Automatic** to follow the frame’s power report. The p
 
 Firmware v10 reports power over Matter and receives offline photo intervals with the next eligible frame transfer. Changing power preserves the playlist position. A confirmed dashboard refreshes to show the new status. An in-progress transfer keeps its original image. Photos retain their own colors and captions.
 
-On a stock XIAO MG24 the USB serial bridge provides a clue that a cable is connected. Some wall chargers and charge-only cables may go undetected. Use **Always on** in that case. The plug means external power. **Charging (est.)** requires a sustained rise across three quiet battery readings while USB is detected. A flat reading does not prove a full battery. **Charging** and **Plugged in · Not charging** require a hardware charge-status input.
+With firmware v12, **Always on** also keeps the processor out of deep sleep even if the USB bridge cannot detect power. Save the schedule and use **Refresh** to send the change with the next frame offer. Before unplugging, switch back to **Automatic** and refresh while online. Otherwise the frame keeps the override after a reboot or connection loss and uses more battery. **Battery** selects battery timing and releases the override. Detected USB power can still keep the processor awake.
+
+On a stock XIAO MG24 the USB serial bridge provides a clue that a cable is connected. Some wall chargers and charge-only cables may go undetected. Use **Always on** in that case. The plug means external power. **Charging (est.)** requires a sustained rise across three quiet battery readings while USB is detected. Starting with v12, four quiet readings rising by at least 10 mV each and 45 mV in total can also trigger the estimate when the bridge stays low. A flat reading does not prove a full battery. **Charging** and **Plugged in · Not charging** require a hardware charge-status input.
 
 ## Updates
 

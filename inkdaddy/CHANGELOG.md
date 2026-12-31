@@ -1,3 +1,9 @@
+## 0.2.0-dev.33
+
+- On firmware v12, **Always on** keeps the frame responsive on chargers that the USB bridge cannot detect. The reported charge state still comes from the frame.
+- Give slow transfers more time and pause receipt queries during an active download. Incomplete transfers now log block and byte counts, elapsed time and time since the last block.
+- Keep sending compatible frame offers to older firmware.
+
 ## 0.2.0-dev.32
 
 - Set separate plugged-in and battery schedules. Automatic switching and offline intervals require firmware v10. Use **Always on** for a fixed plugged-in schedule.

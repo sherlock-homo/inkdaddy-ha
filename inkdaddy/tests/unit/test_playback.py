@@ -137,7 +137,7 @@ def test_offline_rotation_tracks_only_current_photo_inputs_and_schedule(catalog)
     assert dashboard.source_type == "dashboard"
     assert playback.offline_rotation(db, device, dashboard, later) == {
         "roster": [first_key, second_key], "interval_seconds": 1800, "next_in_seconds": 1800,
-        "battery_interval_seconds": 1800, "plugged_interval_seconds": 600,
+        "battery_interval_seconds": 1800, "plugged_interval_seconds": 600, "always_powered": False,
     }
     # A frozen offer from before the edit cannot be tagged with the replacement key.
     photo.checksum = "changed"
@@ -152,7 +152,7 @@ def test_offline_rotation_tracks_only_current_photo_inputs_and_schedule(catalog)
     device.overlay_dashboard_id = "sample"
     assert playback.offline_rotation(db, device, slot, later) == {
         "interval_seconds": 1800, "next_in_seconds": 0, "roster": [],
-        "battery_interval_seconds": 1800, "plugged_interval_seconds": 600,
+        "battery_interval_seconds": 1800, "plugged_interval_seconds": 600, "always_powered": False,
     }
 
 
@@ -1375,15 +1375,19 @@ def test_plugged_schedule_override_never_invents_charging(catalog):
     assert data["power_label"] == "" and data["active_interval_seconds"] == 1020
     assert data["refresh_interval_minutes"] == 60
     slot = refresh_playback_slots(db, device, now=NOW, upcoming=False)
-    assert "plugged_interval_seconds" not in playback.offline_rotation(db, device, slot, NOW)
+    schedule = playback.offline_rotation(db, device, slot, NOW)
+    assert "plugged_interval_seconds" not in schedule
+    assert schedule["always_powered"] is True
     db.expire_all()
     assert devices_api.device_config(uid, db)["plugged_interval_minutes"] == 17
     playback.record_power_state(db, device, 3, NOW)
     db.commit()
     data = devices_api.update_device(uid, {"power_mode": "battery", "refresh_interval_minutes": 42}, db)
     assert data["power_label"] == "Charging" and data["active_interval_seconds"] == 2520
+    assert playback.offline_rotation(db, device, slot, NOW)["always_powered"] is False
     data = devices_api.update_device(uid, {"power_mode": "auto"}, db)
     assert data["active_interval_seconds"] == 1020
+    assert playback.offline_rotation(db, device, slot, NOW)["always_powered"] is False
 
 
 @pytest.mark.parametrize("bad", [True, None, 0, 9, 10.5, "60", 3601])

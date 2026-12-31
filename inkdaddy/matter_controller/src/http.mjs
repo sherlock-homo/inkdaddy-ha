@@ -109,6 +109,7 @@ function parseCache(header) {
   const {
     photo_key: key, roster, interval_seconds: intervalSeconds, next_in_seconds: nextInSeconds,
     battery_interval_seconds: batteryIntervalSeconds, plugged_interval_seconds: pluggedIntervalSeconds,
+    always_powered: alwaysPowered,
   } = cache ?? {};
   const validInterval = value => Number.isInteger(value) && value >= 300 && value <= 216000;
   if (!validInterval(intervalSeconds) ||
@@ -121,6 +122,10 @@ function parseCache(header) {
   if (batteryIntervalSeconds !== undefined || pluggedIntervalSeconds !== undefined) {
     if (!validInterval(batteryIntervalSeconds) || !validInterval(pluggedIntervalSeconds)) throw invalid;
     Object.assign(fields, { batteryIntervalSeconds, pluggedIntervalSeconds });
+  }
+  if (alwaysPowered !== undefined) {
+    if (typeof alwaysPowered !== "boolean" || (alwaysPowered && batteryIntervalSeconds !== undefined)) throw invalid;
+    fields.alwaysPowered = alwaysPowered;
   }
   return fields;
 }

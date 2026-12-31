@@ -249,7 +249,7 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   const cachedPath = `/v1/nodes/${paired.node_id}/frames/${cachedId}`;
   const key = "0011223344556677";
   const cache = { photo_key: key, roster: [key, "9988776655443322"], interval_seconds: 1800, next_in_seconds: 1750,
-    battery_interval_seconds: 1800, plugged_interval_seconds: 600 };
+    battery_interval_seconds: 1800, plugged_interval_seconds: 600, always_powered: false };
   const queueCached = (overrides) => call(cachedPath, {
     method: "POST", body: raw, headers: { ...headers, "X-Frame-Cache": JSON.stringify({ ...cache, ...overrides }) },
   });
@@ -257,7 +257,8 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
     { roster: [key, "bad-key"] }, { interval_seconds: 299 }, { next_in_seconds: 1801 },
     { battery_interval_seconds: undefined }, { plugged_interval_seconds: undefined },
     { battery_interval_seconds: 299 }, { plugged_interval_seconds: 216001 },
-    { battery_interval_seconds: null }, { plugged_interval_seconds: 600.5 }]) {
+    { battery_interval_seconds: null }, { plugged_interval_seconds: 600.5 },
+    { always_powered: null }, { always_powered: "false" }, { always_powered: 1 }, { always_powered: true }]) {
     assert.equal((await queueCached(invalid)).status, 422);
   }
   assert.equal(acceptanceCount, 4);
@@ -269,6 +270,7 @@ test("shares from one Matter fabric and transfers authenticated packed pixels by
   assert.equal(cachedOffer.nextInSeconds, 1750);
   assert.equal(cachedOffer.batteryIntervalSeconds, 1800);
   assert.equal(cachedOffer.pluggedIntervalSeconds, 600);
+  assert.equal(cachedOffer.alwaysPowered, false);
   assert.equal(download, previousDownload);
   const cachedReceipt = { transfer_id: cachedId, state: "displayed", battery_percent: 50 };
   await panel.act(async (agent) => {

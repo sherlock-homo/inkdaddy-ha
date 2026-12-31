@@ -124,12 +124,13 @@ class MatterController:
         if cache is not None:
             headers["X-Frame-Cache"] = json.dumps(cache, separators=(",", ":"))
         return self.request(
-            "POST", self._frame_path(target, transfer_id), timeout=30, body=payload,
+            # The first offer can require a revision read and an invoke, each up to 25 seconds.
+            "POST", self._frame_path(target, transfer_id), timeout=55, body=payload,
             headers=headers,
         )
 
     def receipt(self, target: str, transfer_id: str) -> dict[str, Any]:
-        return self.request("GET", self._frame_path(target, transfer_id), timeout=24)
+        return self.request("GET", self._frame_path(target, transfer_id), timeout=30)
 
     def cached_receipt(self, target: str, transfer_id: str) -> dict[str, Any]:
         path = self._frame_path(target, transfer_id)

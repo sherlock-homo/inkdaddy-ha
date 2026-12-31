@@ -212,6 +212,8 @@ def offline_rotation(
         "interval_seconds": interval,
         "next_in_seconds": 0 if playback.paused else min(interval, max(1, next_in)),
         "roster": [],
+        # Explicit False clears a previously forced wake policy on revision 6.
+        "always_powered": device.power_mode == "plugged",
     }
     # The controller omits the optional pair on older firmware. In a forced
     # schedule the single active interval remains authoritative offline too.

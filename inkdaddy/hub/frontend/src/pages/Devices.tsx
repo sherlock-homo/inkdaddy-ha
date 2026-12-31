@@ -109,7 +109,9 @@ function DeviceCard({ device, dashboards, dashboardError, refreshing, onOpenDisp
       setPluggedInterval(null);
       setDraftMode(null);
       setDraftDashboard(undefined);
-      setScheduleMessage("Playback schedule saved.");
+      setScheduleMessage(mode === "plugged" || device.power_mode === "plugged"
+        ? "Schedule saved. Refresh the current frame to send the new power setting now."
+        : "Playback schedule saved.");
     } catch {
       setScheduleError("Unable to save the playback schedule. Refresh the device list and try again.");
     } finally {
@@ -153,7 +155,7 @@ function DeviceCard({ device, dashboards, dashboardError, refreshing, onOpenDisp
     </div>
     <dl className="mini-list">
       <div><dt>Battery</dt><dd>{batteryStatus(device)}</dd></div>
-      <div><dt>Active interval</dt><dd>{activeMinutes(device)} min per screen</dd></div>
+      <div><dt>Active interval</dt><dd>{activeMinutes(device)} min per screen{device.power_mode === "plugged" && " · Always on"}</dd></div>
       <div><dt>Firmware</dt><dd>{device.firmware_version ?? "Unknown"}</dd></div>
       <div><dt>Last seen</dt><dd>{device.last_seen_at ? localDate(device.last_seen_at) : "Never"}</dd></div>
     </dl>
@@ -200,7 +202,7 @@ function DeviceCard({ device, dashboards, dashboardError, refreshing, onOpenDisp
       <p className="muted-text">{mode === "auto"
         ? "Automatic uses battery timing when power is unknown. If a charge-only cable goes undetected, choose Always on."
         : mode === "plugged"
-          ? "Always on uses the plugged-in interval even on battery."
+          ? "Always on uses the plugged-in interval. On firmware v12 and later, it also prevents deep sleep after the next frame arrives, even on battery."
           : "Battery uses the battery interval even when plugged in."}</p>
       <label>Plugged in (minutes per screen)
         <input type="number" required min={10} max={3600} step={1} disabled={savingSchedule}

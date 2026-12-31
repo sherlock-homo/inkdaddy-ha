@@ -272,6 +272,7 @@ export function Home({ onConnect, preferredUid, onDisplaySelected, playlistSourc
           <section className="display-details" aria-label="Display status">
             <span><StatusBadge tone={display.mesh_connected ? "good" : "warn"}>{display.mesh_connected ? "Thread online at last check" : "No recent Thread connection"}</StatusBadge></span>
             <span><strong>Battery</strong> {batteryStatus(display)}</span>
+            {display.power_mode === "plugged" && <span><strong>Schedule</strong> Always on</span>}
             <span><strong>Last seen</strong> {display.last_seen_at ? formatDate(display.last_seen_at) : "Never"}</span>
           </section>
         </>

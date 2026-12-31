@@ -7,7 +7,7 @@ import { FrameBdxProtocol } from "./frame-bdx.mjs";
 import { encodeFrame, selectFrameEncoding } from "./frame-packing.mjs";
 import {
   FRAME_BYTES, FRAME_CACHE_REVISION, FRAME_ENDPOINT, FRAME_PACKING_REVISION, FRAME_POWER_REVISION,
-  FrameCluster, FramePacking, frameStates, nodeUidPattern, playbackActions,
+  FRAME_WAKE_REVISION, FrameCluster, FramePacking, frameStates, nodeUidPattern, playbackActions,
 } from "./wire.mjs";
 
 const MAX_RECEIPTS_PER_NODE = 32;
@@ -15,6 +15,8 @@ const MAX_ACTIONS_PER_NODE = 1024;
 const MAX_ACTIONS_PER_REPLY = 128;
 const INTERACTION_TIMEOUT_MS = 12_000;
 const FRAME_CAPABILITY_TTL_MS = 5 * 60_000;
+// A sleepy peer may miss the first 12-second idle poll on a congested link.
+const FRAME_INTERACTION_TIMEOUT_MS = 25_000;
 const PLAYBACK_TIMEOUT_MS = 25_000;
 const PLAYBACK_ENDPOINT = 3;
 
@@ -117,7 +119,7 @@ export class InkDaddyController {
     try {
       revision = await this.#readAttribute(peer, {
         endpointId: FRAME_ENDPOINT, clusterId: FrameCluster.id, attributeId: 0xfffd,
-      });
+      }, AbortSignal.timeout(FRAME_INTERACTION_TIMEOUT_MS));
     } catch {
       return 0;
     }
@@ -266,15 +268,19 @@ export class InkDaddyController {
     // Staging is local. A revision 4 peer with matching artwork can send its
     // usual display receipt without starting BDX. Only a miss pulls the bytes.
     if (cache && revision >= FRAME_CACHE_REVISION) {
-      const { batteryIntervalSeconds, pluggedIntervalSeconds, ...legacyCache } = cache;
+      const { batteryIntervalSeconds, pluggedIntervalSeconds, alwaysPowered, ...legacyCache } = cache;
       Object.assign(fields, legacyCache);
       if (revision >= FRAME_POWER_REVISION && batteryIntervalSeconds != null && pluggedIntervalSeconds != null) {
         Object.assign(fields, { batteryIntervalSeconds, pluggedIntervalSeconds });
       }
+      if (revision >= FRAME_WAKE_REVISION && typeof alwaysPowered === "boolean") {
+        fields.alwaysPowered = alwaysPowered;
+      }
     }
     flight.offered = true;
     try {
-      await this.#invoke(peer, FrameCluster, FRAME_ENDPOINT, "queueFrame", fields);
+      await this.#invoke(peer, FrameCluster, FRAME_ENDPOINT, "queueFrame", fields,
+        AbortSignal.timeout(FRAME_INTERACTION_TIMEOUT_MS));
     } catch (error) {
       const recorded = this.#findOffer(record, transferId);
       if (isTerminal(recorded?.state)) {
@@ -354,7 +360,13 @@ export class InkDaddyController {
     if (isTerminal(prior?.state) || (!prior && !this.#hasActiveOffer(nodeId, transferId))) {
       return storedReceipt(transferId, prior);
     }
-    const report = await this.#invoke(peer, FrameCluster, FRAME_ENDPOINT, "getReceipt", { transferId });
+    // The authenticated BDX exchange itself confirms a queued frame. Avoid adding
+    // a competing radio query during a slow download. Terminal events still win.
+    if (prior?.state === "queued" && this.#bdx.isTransferring(peer.peerAddress, transferId)) {
+      return storedReceipt(transferId, prior);
+    }
+    const report = await this.#invoke(peer, FrameCluster, FRAME_ENDPOINT, "getReceipt", { transferId },
+      AbortSignal.timeout(FRAME_INTERACTION_TIMEOUT_MS));
     const state = frameStates[report?.state];
     if (report?.transferId !== transferId || !state) throw new ControllerError(502, "The display returned an invalid Matter receipt.");
     if (!isTerminal(state)) {

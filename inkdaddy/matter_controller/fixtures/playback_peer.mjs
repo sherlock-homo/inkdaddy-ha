@@ -19,7 +19,7 @@ const revision = Number(process.argv[3] ?? 2);
 const token = randomBytes(24).toString("hex");
 const send = (data) => stdout.write(`INKDADDY_E2E ${JSON.stringify(data)}\n`);
 assert(storagePath, "Provide an isolated matter.js store.");
-assert([2, 3, 4, 5].includes(revision), "Provide a supported frame cluster revision.");
+assert([2, 3, 4, 5, 6].includes(revision), "Provide a supported frame cluster revision.");
 Logger.defaultLogLevel = LogLevel.ERROR;
 Environment.default.vars.set("storage.path", storagePath);
 Environment.default.vars.set("mdns.networkinterface", process.platform === "darwin" ? "lo0" : "lo");
@@ -106,7 +106,10 @@ class PlaybackPeer extends ClusterBehavior.for(PeerCluster) {
           assert(Number.isInteger(interval) && interval >= 300 && interval <= 216000);
         }
       }
+      if (revision < 6) assert.equal(cache.alwaysPowered, undefined);
+      else assert.equal(typeof cache.alwaysPowered, "boolean");
       schedule = {
+        always_powered: cache.alwaysPowered,
         interval_seconds: cache.intervalSeconds, next_in_seconds: cache.nextInSeconds,
         battery_interval_seconds: cache.batteryIntervalSeconds, plugged_interval_seconds: cache.pluggedIntervalSeconds,
       };

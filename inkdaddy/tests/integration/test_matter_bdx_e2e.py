@@ -569,8 +569,8 @@ widgets:
 
 
 @pytest.mark.parametrize(
-    ("peer", "revision"), [(3, 3), (4, 4), (5, 5)], indirect=["peer"],
-    ids=["revision-3-palette", "revision-4-photo-cache", "revision-5-power-schedule"],
+    ("peer", "revision"), [(3, 3), (4, 4), (5, 5), (6, 6)], indirect=["peer"],
+    ids=["revision-3-palette", "revision-4-photo-cache", "revision-5-power-schedule", "revision-6-wake"],
 )
 def test_palette_photo_to_case_bdx_and_display_receipt(peer, revision, app_catalog, monkeypatch):
     software, ready = peer
@@ -614,7 +614,11 @@ def test_palette_photo_to_case_bdx_and_display_receipt(peer, revision, app_catal
     finish_display(software, controller, device_id, target, attempt, now=1_005)
     assert response_json(client.get(route))["current"] == pending
     schedule = software.call("schedule")
-    if revision == 5:
+    if revision >= 6:
+        assert schedule["always_powered"] is False
+    else:
+        assert "always_powered" not in schedule
+    if revision >= 5:
         assert controller.actions(target, "0").power_state == 1
         assert schedule["interval_seconds"] == schedule["battery_interval_seconds"] == 3600
         assert schedule["plugged_interval_seconds"] == 600
@@ -632,7 +636,7 @@ def test_palette_photo_to_case_bdx_and_display_receipt(peer, revision, app_catal
     status = response_json(client.get(route))
     assert status["current"] == pending and status["pending"] is None
     assert len(status["upcoming"]) == 5
-    if revision == 5:
+    if revision >= 5:
         software.call("emit_power", power_state=3)
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
@@ -645,11 +649,18 @@ def test_palette_photo_to_case_bdx_and_display_receipt(peer, revision, app_catal
             pytest.fail("The Matter subscription did not report the active charger.")
         assert controller.actions(target, "0").actions == []
     with sessions() as db:
-        playback.apply_playback_action(db, db.get(Device, device_id), "refresh_current", clock.now)
+        device = db.get(Device, device_id)
+        if revision >= 6:
+            playback.update_playback_schedule(db, device, 60, None, clock.now, power_mode="plugged")
+        playback.apply_playback_action(db, device, "refresh_current", clock.now)
         db.commit()
     forced = matter_delivery.deliver_frame(controller, device_id, target, None, now=4_603)
     assert forced is not None and forced.transfer_id != attempt.transfer_id
-    if revision == 5:
+    if revision >= 6:
+        schedule = software.call("schedule")
+        assert schedule["always_powered"] is True and schedule["interval_seconds"] == 600
+        assert "battery_interval_seconds" not in schedule and "plugged_interval_seconds" not in schedule
+    elif revision == 5:
         schedule = software.call("schedule")
         assert schedule["interval_seconds"] == schedule["plugged_interval_seconds"] == 600
         assert schedule["battery_interval_seconds"] == 3600
