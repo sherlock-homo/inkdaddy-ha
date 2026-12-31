@@ -3,9 +3,11 @@
 ## 2026-12-30 · Companion dev.34 rollout
 
 - [x] Verify packaging, application tests, release contents and a recovery backup.
-- [ ] Publish the companion update and upgrade the Home Assistant app.
-- [ ] Enable Depth effect on the target, preserve the schedule and verify a glass frame receipt.
-- [ ] Check the physical display when a direct view is available.
+- [x] Publish the companion update and upgrade the Home Assistant app.
+- [x] Enable Depth effect on the target, preserve the schedule and verify a glass frame receipt.
+- [ ] Check glass contrast on the physical display when a direct view is available.
+
+All 390 Python, nine Matter controller and three frontend tests passed. Home Assistant started dev.34. The frame confirmed display over Matter, and the delivered pixels matched the approved panel preview exactly.
 
 ## 2026-12-30 · Glass date lettering
 
