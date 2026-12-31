@@ -1,3 +1,9 @@
+## 0.2.0-dev.34
+
+- Select **Depth effect** in **Dashboards → Photo overlays** for a tall glass date that slips behind the subject. The place and year stay legible above the date.
+- Detect the foreground locally on the companion. When the crop is crowded, the app uses the smaller **Photo details** layout. Existing overlay choices stay in place until changed.
+- Preserve offline photo playback and retries. The frame receives the same six-ink image format and needs no firmware update.
+
 ## 0.2.0-dev.33
 
 - On firmware v12, **Always on** keeps the frame responsive on chargers that the USB bridge cannot detect. The reported charge state still comes from the frame.

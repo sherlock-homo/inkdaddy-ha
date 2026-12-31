@@ -142,8 +142,9 @@ def test_photo_overlay_assignment_preview_and_removal(catalog, monkeypatch, tmp_
         assert client.put(f"{route}/test-panel", json={"dashboard_id": "missing"}).status_code == 404
         assert client.put(f"{route}/test-panel", json={"dashboard_id": "empty"}).status_code == 422
         assert client.put(f"{route}/missing-panel", json={"dashboard_id": "cards"}).status_code == 404
-        assert client.put(f"{route}/test-panel", json={"dashboard_id": "@photo-details"}).is_success
-        assert client.get(route).json()["overlays"][0]["dashboard_id"] == "@photo-details"
+        for layout in ("@photo-details", "@photo-depth"):
+            assert client.put(f"{route}/test-panel", json={"dashboard_id": layout}).is_success
+            assert client.get(route).json()["overlays"][0]["dashboard_id"] == layout
         assert client.put(f"{route}/test-panel", json={"dashboard_id": "cards"}).json() == {
             "device_uid": "test-panel", "dashboard_id": "cards",
         }

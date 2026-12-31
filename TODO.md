@@ -1,5 +1,27 @@
 # inkDaddy Home Assistant repository checklist
 
+## 2026-12-30 · Companion dev.34 rollout
+
+- [x] Verify packaging, application tests, release contents and a recovery backup.
+- [ ] Publish the companion update and upgrade the Home Assistant app.
+- [ ] Enable Depth effect on the target, preserve the schedule and verify a glass frame receipt.
+- [ ] Check the physical display when a direct view is available.
+
+## 2026-12-30 · Glass date lettering
+
+- [x] Fit a tall, condensed date above each subject and keep the location and year legible.
+- [x] Simulate translucent glass with the existing six inks, preserving the foreground.
+- [x] Compare the two depth treatments on actual crops and verify offline playback and repair.
+
+The preview exercised both glass and adaptive captions. Replay reproduced every packed frame.
+
+## 2026-12-30 · Photo depth effect
+
+- [x] Add an optional date and location treatment that lets a foreground subject overlap the lettering.
+- [x] Keep subject recognition local. Use the existing caption when an overlap would obscure the text.
+- [x] Preserve current defaults, custom positions, previous frames, offline photo keys and exact panel inks.
+- [x] Check actual 800 × 480 examples and run rendering, replay, and app tests before any release.
+
 ## 2026-12-30 · Transfer reliability and v12
 
 - [x] Send the always-powered preference to v12 over Matter, keep earlier firmware compatible and show sensed power separately.

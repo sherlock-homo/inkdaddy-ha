@@ -214,7 +214,82 @@ def test_change_refresh_interval_preserves_current_offer_and_round_trips_matter(
     assert following.source_type == "dashboard"
 
 
-@pytest.mark.parametrize("overlay_id", ["sample", "agenda", "@photo-details"])
+def test_depth_photo_offline_keys_follow_the_resolved_renderer(catalog, monkeypatch):
+    from inkdaddy_hub.services import dashboard_content, photo_depth
+
+    db, device, photo = catalog
+    device.selected_source_type = "photo"
+    device.selected_source_id = str(photo.id)
+    monkeypatch.setattr(dashboard_content, "capture_details",
+                        lambda *args, **kwargs: dashboard_content.CaptureDetails(NOW.date(), "Fixture city"))
+    calls = []
+
+    def render_depth(image, taken, location):
+        calls.append((image.size, taken, location))
+        art = Image.new("RGBA", image.size)
+        art.paste("white", (0, 0, 16, 16))
+        return image, art
+
+    monkeypatch.setattr(photo_depth, "depth_layers", render_depth)
+    monkeypatch.setattr(photo_depth, "depth_available", lambda: False)
+    device.overlay_dashboard_id = "@photo-details"
+    ordinary = refresh_playback_slots(db, device, now=NOW, upcoming=False)
+    original_key = ordinary.render_key
+    device.overlay_dashboard_id = "@photo-depth"
+    fallback = refresh_playback_slots(db, device, now=NOW, upcoming=False)
+    assert fallback.render_key == original_key
+    assert json.loads(fallback.photo_render_json)["overlay"][0]["art_version"] == 4
+
+    # When the model becomes available, retire the fallback without relabeling
+    # the existing pixels. Walking the roster must never run segmentation.
+    monkeypatch.setattr(photo_depth, "depth_available", lambda: True)
+    plan = playback.offline_rotation(db, device, fallback, NOW)
+    assert "photo_key" not in plan and original_key[:16] not in plan["roster"]
+    assert calls == []
+    depth = refresh_playback_slots(db, device, now=NOW)
+    assert depth.render_key != original_key
+    assert plan["roster"] == [depth.render_key[:16]]
+    assert playback.offline_rotation(db, device, depth, NOW)["photo_key"] == depth.render_key[:16]
+    assert calls == [((800, 480), "Nov 18, 2026", "Fixture city")]
+    # A retry must choose the original renderer even after a configuration change.
+    monkeypatch.setattr(photo_depth, "depth_available", lambda: False)
+    replay = dashboard_content.PhotoOverlay.from_snapshot(json.loads(depth.photo_render_json)["overlay"])
+    assert replay.render(Image.new("RGB", (800, 480))).getpixel((0, 0)) == (255, 255, 255)
+    assert len(calls) == 2
+
+
+def test_depth_repair_replays_fallback_after_inference_recovers(catalog, monkeypatch):
+    from inkdaddy_hub.services import dashboard_content, photo_depth
+
+    db, device, photo = catalog
+    device.selected_source_type = "photo"
+    device.selected_source_id = str(photo.id)
+    device.overlay_dashboard_id = "@photo-depth"
+    monkeypatch.setattr(dashboard_content, "capture_details",
+                        lambda *args, **kwargs: dashboard_content.CaptureDetails(NOW.date(), "Fixture city"))
+    monkeypatch.setattr(photo_depth, "depth_available", lambda: True)
+
+    def unavailable(image):
+        raise RuntimeError("Temporary inference failure")
+
+    monkeypatch.setattr(photo_depth, "_subject", unavailable)
+    offer = prepare_matter_frame(db, device.device_uid, now=NOW)
+    frame = db.scalar(select(Frame).where(Frame.frame_id == offer.frame_id))
+    path = Path(frame.path)
+    path.unlink()
+
+    # Inference now produces different ink. Only the original fallback can
+    # reproduce the checksum already promised to the device.
+    def recovered(image, taken, location):
+        return image, Image.new("RGBA", image.size, "white")
+
+    monkeypatch.setattr(photo_depth, "depth_layers", recovered)
+    repaired = prepare_matter_frame(db, device.device_uid, now=NOW, repair_cache=True)
+    assert repaired == offer
+    assert path.read_bytes() == offer.payload
+
+
+@pytest.mark.parametrize("overlay_id", ["sample", "agenda", "@photo-details", "@photo-depth"])
 def test_photo_overlay_repairs_exact_offered_bytes_after_photo_and_layout_edits(
     catalog, tmp_path, monkeypatch, overlay_id,
 ):
@@ -231,7 +306,9 @@ def test_photo_overlay_repairs_exact_offered_bytes_after_photo_and_layout_edits(
     })))
     db.flush()
     monkeypatch.setattr(dashboard_content, "upcoming_agenda", lambda *args, **kwargs: ("17:15 · Fixture",))
-    if overlay_id == "@photo-details":
+    if overlay_id == "@photo-depth":
+        monkeypatch.setattr("inkdaddy_hub.services.photo_depth.depth_available", lambda: True)
+    if overlay_id in dashboard_content.PHOTO_CAPTION_OVERLAYS:
         monkeypatch.setattr(dashboard_content, "capture_details",
                             lambda *args, **kwargs: dashboard_content.CaptureDetails(NOW.date(), "Fixture city"))
     device.selected_source_type = "photo"
@@ -244,11 +321,11 @@ def test_photo_overlay_repairs_exact_offered_bytes_after_photo_and_layout_edits(
     if overlay_id == "agenda":
         assert '"agenda": true' in due.photo_render_json
         assert "calendar.fixture" not in due.photo_render_json
-    if overlay_id == "@photo-details":
+    if overlay_id in dashboard_content.PHOTO_CAPTION_OVERLAYS:
         tile, = json.loads(due.photo_render_json)["overlay"]
         assert tile["caption"] is True
         assert tile["text"] == {"taken": "Nov 18, 2026", "age": "", "location": "Fixture city"}
-        assert tile["art_version"] == 4
+        assert tile["art_version"] == (5 if overlay_id == "@photo-depth" else 4)
         refresh_playback_slots(db, device, now=NOW)
         upcoming = db.scalars(select(PlaybackSlot).where(PlaybackSlot.scheduled_second > due.scheduled_second)).all()
         assert len(upcoming) == playback.UPCOMING_SLOTS

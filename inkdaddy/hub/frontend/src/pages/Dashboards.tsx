@@ -13,6 +13,7 @@ import "./dashboards.css";
 const emptyConfig: DashboardConfig = { name: "", grid: { cols: 4, rows: 2 }, widgets: [] };
 type PhotoOverlay = { device_uid: string; dashboard_id: string | null };
 const photoDetailsOverlay = "@photo-details";
+const photoDepthOverlay = "@photo-depth";
 export type DashboardDraft = { dashboard: DashboardRecord | null; config: DashboardConfig; tile: Tile };
 
 function dashboardError(reason: unknown, fallback: string) {
@@ -198,7 +199,9 @@ function PhotoOverlaySettings({ devices, dashboards }: { devices: DeviceRecord[]
         onChange={(event) => { setDraft(event.target.value); setStatus(""); }}>
         <option value="">No overlay</option>
         <option value={photoDetailsOverlay}>Photo details</option>
-        {saved && saved !== photoDetailsOverlay && !dashboards.some((record) => record.id === saved && record.config.widgets.length > 0) &&
+        <option value={photoDepthOverlay}>Depth effect</option>
+        {saved && saved !== photoDetailsOverlay && saved !== photoDepthOverlay &&
+          !dashboards.some((record) => record.id === saved && record.config.widgets.length > 0) &&
           <option value={saved}>{dashboards.find((record) => record.id === saved)?.name || saved}</option>}
         {dashboards.filter((record) => record.config.widgets.length > 0).map((record) =>
           <option key={record.id} value={record.id}>{record.name}</option>)}
@@ -210,6 +213,10 @@ function PhotoOverlaySettings({ devices, dashboards }: { devices: DeviceRecord[]
     {layout === photoDetailsOverlay && <p className="dd-hint">
       The date and place move to a quiet part of each photo, away from detected faces.
       Text switches between light and dark. Add a Years ago widget to a custom overlay for live photo age.
+    </p>}
+    {layout === photoDepthOverlay && <p className="dd-hint">
+      A tall, translucent date sits behind the subject. The location and year stay clear above it.
+      Busy photos use a smaller caption.
     </p>}
     {error && <p className="warning-text" role="alert">{error}</p>}
     {status && <p className="preview-message" role="status">{status}</p>}

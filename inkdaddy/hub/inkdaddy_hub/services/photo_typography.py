@@ -115,7 +115,8 @@ def _choose(gray: Image.Image, taken: str, place: str, portraits: list[Box]) -> 
     return best
 
 
-def caption_layers(image: Image.Image, taken: str, place: str) -> tuple[Image.Image, Image.Image]:
+def caption_layers(image: Image.Image, taken: str, place: str, *,
+                   portraits: list[Box] | None = None) -> tuple[Image.Image, Image.Image]:
     """Return the photo and its separate, one-bit ink layer for native panel packing."""
     if image.size != _PANEL:
         raise ValueError("Expected a framed 800 × 480 photo.")
@@ -124,7 +125,8 @@ def caption_layers(image: Image.Image, taken: str, place: str) -> tuple[Image.Im
     if not taken and not place:
         return image, art
     gray = image.convert("L")
-    portraits = faces(image)
+    if portraits is None:
+        portraits = faces(image)
     choice = _choose(gray, taken, place, portraits)
     if choice is None:
         return image, art

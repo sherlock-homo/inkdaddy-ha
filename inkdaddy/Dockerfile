@@ -23,7 +23,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     INKDADDY_DEFAULT_REFRESH_MINUTES=60 \
     INKDADDY_UDP_HEARTBEAT_ENABLED=0 \
     INKDADDY_UDP_FRAME_TRANSFER_ENABLED=0 \
-    INKDADDY_VERSION=0.2.0-dev.33
+    INKDADDY_VERSION=0.2.0-dev.34
 # These are fixed, signed Debian snapshots. Allow their historical metadata to age.
 RUN sed -i \
         -e 's|^URIs: http://deb.debian.org/debian$|URIs: https://snapshot.debian.org/archive/debian/20261120T000000Z/|' \
@@ -40,5 +40,6 @@ COPY --from=frontend /build/dist/ frontend/
 COPY --from=controller /usr/local/bin/node /usr/local/bin/node
 COPY --from=controller /matter_controller/ matter_controller/
 RUN python -m pip install --no-cache-dir --no-compile --no-deps --no-build-isolation . \
-    && python -m pip check
+    && python -m pip check \
+    && python -c "from inkdaddy_hub.services.photo_depth import depth_available; assert depth_available()"
 CMD ["python", "-m", "inkdaddy_hub.ha_app"]

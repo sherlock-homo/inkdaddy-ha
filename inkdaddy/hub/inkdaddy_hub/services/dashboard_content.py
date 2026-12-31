@@ -34,6 +34,8 @@ from .rendering import _font
 SITE_SETTING = "home_assistant.site"
 # Dashboard slugs only contain letters, digits, underscores and hyphens.
 PHOTO_DETAILS_OVERLAY = "@photo-details"
+PHOTO_DEPTH_OVERLAY = "@photo-depth"
+PHOTO_CAPTION_OVERLAYS = (PHOTO_DETAILS_OVERLAY, PHOTO_DEPTH_OVERLAY)
 DashboardTimeKind = Literal["scheduled", "manual", "preview"]
 DashboardRenderVersion = Literal["current", "dev25", "dev24", "dev23", "dev20", "previous", "legacy"]
 
@@ -108,14 +110,19 @@ class PhotoOverlay:
         return cls({"widgets": snapshot}, widgets, snapshot[0].get("art_version", 2) if snapshot else 2)
 
     def render(self, image: Image.Image) -> Image.Image:
-        photo, art = self.layers(image)
+        photo, art = self.layers(image, preview=True)
         return Image.alpha_composite(photo.convert("RGBA"), art).convert("RGB")
 
-    def layers(self, image: Image.Image) -> tuple[Image.Image, Image.Image]:
-        """Keep the photographic tones separate from hard panel ink, including on replay."""
-        if self.art_version == 4 and len(self.widgets) == 1:
+    def layers(self, image: Image.Image, *, preview: bool = False) -> tuple[Image.Image, Image.Image]:
+        """Keep the full-color preview separate from the exact pigment mask used for replay."""
+        if self.art_version in (4, 5) and len(self.widgets) == 1:
             widget = self.widgets[0]
             if isinstance(widget, PhotoDetailsCaption):
+                if self.art_version == 5:
+                    from .photo_depth import depth_layers, panel_ink
+
+                    photo, art = depth_layers(image, widget.taken, widget.location)
+                    return photo, art if preview else panel_ink(art)
                 from .photo_typography import caption_layers
 
                 return caption_layers(image, widget.taken, widget.location)
@@ -284,7 +291,7 @@ def resolve_photo_overlay(
 ) -> PhotoOverlay | None:
     if not overlay_id:
         return None
-    if overlay_id == PHOTO_DETAILS_OVERLAY:
+    if overlay_id in PHOTO_CAPTION_OVERLAYS:
         if photo is None:
             return None
         details = capture_details(get_settings().data_dir, photo.original_path, want_date=True, want_location=True)
@@ -294,7 +301,15 @@ def resolve_photo_overlay(
         # Relative ages go stale without a controller. Keep that live value
         # available as the separate Years ago widget on custom overlays.
         caption = PhotoDetailsCaption(f"{details.taken:%b %d, %Y}" if details.taken else "", "", details.location)
-        return PhotoOverlay({"widgets": [{"x": 0, "y": 1, "w": 2}]}, [caption])
+        # Freeze the renderer choice in the offer and offline key. Only the
+        # selected image needs segmentation, even when building a full roster.
+        version = 4
+        if overlay_id == PHOTO_DEPTH_OVERLAY:
+            from .photo_depth import depth_available
+
+            if depth_available():
+                version = 5
+        return PhotoOverlay({"widgets": [{"x": 0, "y": 1, "w": 2}]}, [caption], art_version=version)
     record = get_dashboard_record(db, overlay_id)
     if record is None and overlay_id != "sample":
         return None

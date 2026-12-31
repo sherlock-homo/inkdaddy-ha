@@ -23,7 +23,7 @@ from ..services.dashboard import (
     validate_dashboard_config,
 )
 from ..services.dashboard_content import (
-    PHOTO_DETAILS_OVERLAY,
+    PHOTO_CAPTION_OVERLAYS,
     PhotoOverlay,
     dashboard_config,
     editable_dashboard_yaml,
@@ -133,7 +133,7 @@ def set_photo_overlay(
     if device is None:
         raise HTTPException(status_code=404, detail="Display not found.")
     places = set()
-    if payload.dashboard_id not in (None, PHOTO_DETAILS_OVERLAY):
+    if payload.dashboard_id is not None and payload.dashboard_id not in PHOTO_CAPTION_OVERLAYS:
         config = dashboard_config(_find(db, payload.dashboard_id))
         places = forecast_requests(config)
         if not config["widgets"]:

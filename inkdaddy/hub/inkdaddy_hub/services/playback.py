@@ -5,7 +5,7 @@ import json
 import re
 import sqlite3
 from collections import OrderedDict
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from itertools import chain
 from os import stat_result
@@ -38,7 +38,7 @@ from .dashboard_content import (
     AgendaText,
     ForecastDay,
     ForecastText,
-    PHOTO_DETAILS_OVERLAY,
+    PHOTO_CAPTION_OVERLAYS,
     PhotoOverlay,
     WidgetText,
     dashboard_config,
@@ -222,7 +222,7 @@ def offline_rotation(
         schedule["plugged_interval_seconds"] = plugged_interval_seconds(device)
     # Live widgets may contain stale weather, calendar entries or sensor data.
     # An empty roster explicitly withdraws previously authorized photographs.
-    if device.overlay_dashboard_id not in (None, "", PHOTO_DETAILS_OVERLAY):
+    if device.overlay_dashboard_id and device.overlay_dashboard_id not in PHOTO_CAPTION_OVERLAYS:
         return schedule
     sources = _expand_playback(db, device, playback)
     position = _position(playback, due, interval)
@@ -701,6 +701,14 @@ def _repair_photo_frame(db: Session, slot: PlaybackSlot, frame: Frame) -> None:
         overlay = PhotoOverlay.from_snapshot(snapshot["overlay"]) if snapshot.get("overlay") else None
     except (KeyError, TypeError, AttributeError, ValueError) as exc:
         raise ValueError("The stored photo render could not be read.") from exc
+    renderers = (lambda image: _pack_photo(image, overlay),) if overlay is not None else (
+        raw_photo_frame, lambda image: raw_frame_from_image(image, dither=True),
+    )
+    if overlay is not None and overlay.art_version == 5:
+        # The original depth render may have fallen back during inference.
+        # Retry that caption only if the new depth output fails the checksum.
+        adaptive = replace(overlay, art_version=4)
+        renderers += (lambda image: _pack_photo(image, adaptive),)
     snapshot_path = snapshot.get("processed_path")
     data_dir = get_settings().data_dir
     revisions = db.scalars(select(PhotoRevision.processed_path).where(
@@ -719,9 +727,6 @@ def _repair_photo_frame(db: Session, slot: PlaybackSlot, frame: Frame) -> None:
             if image is None:
                 continue
             image = _framed_photo(image)
-            renderers = (lambda image: _pack_photo(image, overlay),) if overlay is not None else (
-                raw_photo_frame, lambda image: raw_frame_from_image(image, dither=True),
-            )
             for render in renderers:
                 raw, checksum = render(image)
                 if checksum == frame.sha256 and checksum[:24] == frame.frame_id:

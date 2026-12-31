@@ -23,6 +23,9 @@
 !hub/inkdaddy_hub/fonts/OFL.txt
 !hub/inkdaddy_hub/services/facefinder
 !hub/inkdaddy_hub/services/facefinder.LICENSE
+!hub/inkdaddy_hub/services/u2netp.onnx
+!hub/inkdaddy_hub/services/u2netp.LICENSE
+!hub/inkdaddy_hub/services/u2netp.NOTICE
 !matter_controller/
 !matter_controller/package.json
 !matter_controller/package-lock.json
